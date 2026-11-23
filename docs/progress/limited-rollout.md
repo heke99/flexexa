@@ -70,3 +70,7 @@ CloudFormation nådde `UPDATE_COMPLETE` för både `charging-subscription-sandbo
 Laddrevision `168b50d` lägger till ett lokalt prov för signerad `invoice.paid` med en verifierad hemmaladdningskredit. Provet kontrollerar ursprungligt abonnemangs-ID, nästa avtalsperiod, en enda behandlad inboxrad och att återspelning lämnar exakt ett abonnemang. Databassviten gav 92 godkända fall.
 
 Den driftsatta sandboxarbetaren körde därefter `webhook-probe`. Mottagaren accepterade rätt signatur och avvisade fel signatur. Provet skapade ingen affärshändelse. Den anslutna Stripe-miljön bekräftades vara Flexexa Ladda – Staging i testläge. Stripe-connectorn exponerade skapande av testklocka men saknade tillgänglig operation för att flytta och radera klockan. Därför skapades ingen testklocka. En faktisk förnyelse initierad av Stripe återstår.
+
+### Inloggat sessionsprov i skyddad förhandsmiljö
+
+Den skyddade portalrevisionen `c9271dd` provades med en tillfällig e-postverifierad Auth-identitet och exakt en syntetisk laddsession i Commerce-sandboxen. Listan och detaljen gav HTTP 200 för det egna kontot, ett främmande konto gav 403, en okänd session 404 och helt oinloggad åtkomst 401. Svaren exponerade endast förväntade sessionsfält och hade `no-store`. Mobilprovet i Chromium kom inte igenom inloggningen. Efter provet verifierades noll kvarvarande Auth-användare, Auth-sessioner, sandboxkonton och laddsessioner för testet. Radering av den externa disponibla brevlådan kunde inte bekräftas med dess API.
