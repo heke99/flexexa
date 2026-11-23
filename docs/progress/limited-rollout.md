@@ -52,3 +52,9 @@ Laddarbetaren i `charging-subscription-sandbox` kör paketet från `c03c2a7`, ve
 Den integrerade kandidaten innehåller den nya kvittensvägen från 057. Den hostade äldre vägen har redan konfliktsäker radkvittens i sitt separata register och har även skydd för betalningsåterställning och delade fakturor. Ett byte av hela Lambda-paketet skulle byta ut dessa betalningsvägar. De måste förenas och testas innan stagedrift. Den byggda kandidaten publicerades därför inte till den befintliga arbetaren.
 
 Källjämförelsen hittade även ett tappat skydd i laddstoppets API och arbetare. `6649026` återför leverantörsspecifik återläsning, säkra sluttillstånd, idempotent återspelning av stopp och stagingens hantering av förnyelsejobb. Portat databasprov täcker bekräftelse, fel leverantörssession, avslag, timeout och upprepade stopp. Den lokala backendkörningen gav 412 godkända testfall och ett inställningsstyrt hopp för det tidigare separat godkända PostgreSQL-omstartsprovet.
+
+### Aktiverad kundförhandsvisning och lokala mobilpaket
+
+Den ursprungliga sessionsförhandsvisningen gav applikationens 404 `UNAVAILABLE` eftersom grenens fyra kontovärden saknades. Miljövärdena från den tidigare verifierade sandboxförhandsvisningen kopierades till sessionsgrenen. Ny preview på `c9271dd` har samma appkod som `abc5ed3`. Kontovyn ger HTTP 200 och visar inloggningen. Sessionsvägarna kräver en kundtoken och svarar 401 utan den. GitHub registrerade inga Actions-körningar för grenen. Inloggad sessionsläsning i själva previewen återstår. [Kundförhandsvisning](https://flexexa-n9y3acezk-div3rsa.vercel.app/app/konto/oversikt)
+
+Expo 58 passerade lint och typkontroll och exporterade både Android- och iOS-bundlar med previewkonfiguration lokalt. Signering, installation och test på de stödda enheterna återstår.
