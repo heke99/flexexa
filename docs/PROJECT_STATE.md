@@ -1,3 +1,5 @@
+[Samlad status för hela Flexexa-masterplanen](progress/masterplan-samlad-status.md)
+
 # Checkpoint 2026-11-22
 
 Den [reviderade byggordningen](FLEXEXA_REVISED_BUILD_ORDER_2026-11-22.md) gäller för arbetspaketen nedan. Produktändringar integreras från `charging-subscription` main `c26766f`. Projektstatus, kapacitetsprofil och samlad verifiering utgår från `flexexa` main `37aec07`. Lokala integrationsgrenar heter `codex/flexexa-revised-plan` i respektive repo. [Rapport över återstående arbete](progress/masterplan-remaining-2026-11-22.md) · [Produktkrav och leveransfaser](progress/november-product-baseline.md) · [Lokal Actions-körning](work/2026-11-22-local-actions.md) · [Baslinje och driftevidens](progress/revised-baseline.md)
