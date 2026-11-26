@@ -1,0 +1,124 @@
+{
+  "status": "success",
+  "stdout": "",
+  "return_value": [
+    {
+      "repository": "flexexa-energy-sandbox",
+      "image": "sha256:b229ea499ea7cc85152904ec20db4e1427fb5741a28eea07fb506a733eb65f37",
+      "tag_mutability": "IMMUTABLE",
+      "scan": "COMPLETE",
+      "severity_counts": {},
+      "completed": "2026-11-26T21:04:15+00:00",
+      "running": [
+        [
+          "flexexa-energy-sandbox-api",
+          1,
+          "14"
+        ],
+        [
+          "flexexa-energy-sandbox-worker",
+          1,
+          "13"
+        ]
+      ]
+    },
+    {
+      "repository": "flexexa-energy-production",
+      "image": "sha256:987ede112610ce593b38c45abb9ab85f7eaee788a7c853b5458228da3bdb5a33",
+      "tag_mutability": "IMMUTABLE",
+      "scan": "COMPLETE",
+      "severity_counts": {},
+      "completed": "2026-11-26T21:11:14+00:00",
+      "running": [
+        [
+          "flexexa-energy-production-api",
+          2,
+          "6"
+        ],
+        [
+          "flexexa-energy-production-worker",
+          1,
+          "6"
+        ]
+      ]
+    }
+  ],
+  "api_calls": [
+    {
+      "service": "ecr",
+      "operation": "DescribeImageScanFindings",
+      "status": "success"
+    },
+    {
+      "service": "ecr",
+      "operation": "DescribeRepositories",
+      "status": "success",
+      "n_items": {
+        "repositories": 1
+      }
+    },
+    {
+      "service": "ecs",
+      "operation": "DescribeServices",
+      "status": "success",
+      "n_items": {
+        "services": 2,
+        "failures": 0
+      }
+    },
+    {
+      "service": "ecr",
+      "operation": "DescribeImageScanFindings",
+      "status": "success"
+    },
+    {
+      "service": "ecr",
+      "operation": "DescribeRepositories",
+      "status": "success",
+      "n_items": {
+        "repositories": 1
+      }
+    },
+    {
+      "service": "ecs",
+      "operation": "DescribeServices",
+      "status": "success",
+      "n_items": {
+        "services": 2,
+        "failures": 0
+      }
+    },
+    {
+      "service": "ecs",
+      "operation": "DescribeTaskDefinition",
+      "status": "success",
+      "n_items": {
+        "tags": 0
+      }
+    },
+    {
+      "service": "ecs",
+      "operation": "DescribeTaskDefinition",
+      "status": "success",
+      "n_items": {
+        "tags": 0
+      }
+    },
+    {
+      "service": "ecs",
+      "operation": "DescribeTaskDefinition",
+      "status": "success",
+      "n_items": {
+        "tags": 0
+      }
+    },
+    {
+      "service": "ecs",
+      "operation": "DescribeTaskDefinition",
+      "status": "success",
+      "n_items": {
+        "tags": 0
+      }
+    }
+  ]
+}

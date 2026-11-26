@@ -112,6 +112,62 @@
   ],
   "assessments": [
   {
+    "point_id": "S28-00f2feeff8e06e9e-1",
+    "status": "partial",
+    "evidence_ids": [
+      "energy-ecr-ecs-readback-2026-11-26"
+    ],
+    "note": "The active Energy API and worker use ECR in sandbox and production. The other backend images remain to be inventoried."
+  },
+  {
+    "point_id": "S28-944a22b111f8869d-1",
+    "status": "partial",
+    "evidence_ids": [
+      "energy-ecr-ecs-readback-2026-11-26"
+    ],
+    "note": "Sandbox and production Energy repositories have immutable tags and ECS references exact digests. Other images are outside this readback."
+  },
+  {
+    "point_id": "S28-63473949ec149e03-1",
+    "status": "partial",
+    "evidence_ids": [
+      "energy-ecr-ecs-readback-2026-11-26"
+    ],
+    "note": "Both active Energy digests have completed ECR scans with zero HIGH or CRITICAL findings. Verify the other deployed images separately."
+  },
+  {
+    "point_id": "S28-ba80fa77fec9a205-1",
+    "status": "partial",
+    "evidence_ids": [
+      "energy-ecr-ecs-readback-2026-11-26"
+    ],
+    "note": "The running Energy services and task definitions reference immutable digests in production. Check other production tasks separately."
+  },
+  {
+    "point_id": "S71-55e36dd6bec7ac62-1",
+    "status": "partial",
+    "evidence_ids": [
+      "energy-ecr-ecs-readback-2026-11-26"
+    ],
+    "note": "The exact two hosted Energy images have a completed ECR scan. Full container inventory and pipeline coverage remain open."
+  },
+  {
+    "point_id": "S73-141956e3834be7fb-1",
+    "status": "partial",
+    "evidence_ids": [
+      "r57-local-restore-2026-11-26"
+    ],
+    "note": "Separate local PostgreSQL dump and restore preserved tenant-isolated data and command effects on charging revision bd44a12. Hosted recovery remains open."
+  },
+  {
+    "point_id": "S84-d11fd1a977f09fd4-1",
+    "status": "partial",
+    "evidence_ids": [
+      "r57-local-restore-2026-11-26"
+    ],
+    "note": "Local source shutdown and independent recovery completed with exact reconciliation. Hosted disaster recovery and acceptance of its RTO and RPO remain open."
+  },
+  {
     "point_id": "S17-c4f09874ab758eba-1",
     "status": "partial",
     "evidence_ids": [
@@ -295,6 +351,53 @@
   }
 ],
   "evidence": [
+    {
+      "id": "energy-ecr-ecs-readback-2026-11-26",
+      "source_sha256": "5b1f7abdbff8c291082f9b48be5a1713ac910098898dc654115a13c82b7d687e",
+      "implementation_sha256": "740b9165c3984fe348f04037a136641729e984fe761d0d61cb62007570efcf53",
+      "checked_at": "2026-11-26T21:39:14Z",
+      "reviewed_by": "Codex AWS readback and local receipt validation",
+      "checks": [
+        {
+          "kind": "local",
+          "head_sha": "9459526bf03f7f11ef640dd8de9d3ee43b71e490",
+          "conclusion": "success",
+          "command": "Validate saved AWS Core DescribeImageScanFindings, DescribeRepositories, DescribeServices and DescribeTaskDefinition receipt with Node assertions",
+          "reference": "docs/progress/evidence/2026-11-26-energy-ecs-ecr.json",
+          "sha256": "c9e6337f229cc534b292a6c574db69f7c292a3890f6622b25791bc2f241b7d83"
+        }
+      ],
+      "covers": [
+        "S28-00f2feeff8e06e9e-1",
+        "S28-944a22b111f8869d-1",
+        "S28-63473949ec149e03-1",
+        "S28-ba80fa77fec9a205-1",
+        "S71-55e36dd6bec7ac62-1"
+      ],
+      "note": "Read-only AWS API evidence captured locally for Energy sandbox cb80c00 and production e52f6c2. The recorded receipt is scoped to those services."
+    },
+    {
+      "id": "r57-local-restore-2026-11-26",
+      "source_sha256": "5b1f7abdbff8c291082f9b48be5a1713ac910098898dc654115a13c82b7d687e",
+      "implementation_sha256": "89fcbae69557b61bdd067fae5535918270775fed9c093a8c2aa84d2825bbcdd8",
+      "checked_at": "2026-11-26T21:36:12Z",
+      "reviewed_by": "Codex local verification",
+      "checks": [
+        {
+          "kind": "local",
+          "head_sha": "bd44a1294cb1a5bd9c0dc31fce12c547e6d09737",
+          "conclusion": "success",
+          "command": "node scripts/quality/r57-postgres-restore.mjs /workspace/charging-subscription",
+          "reference": "docs/progress/evidence/2026-11-26-r57-current.json",
+          "sha256": "b7cf049874eaff869197e662af08d93fb6a9b28c965ae01f7190090553294f6f"
+        }
+      ],
+      "covers": [
+        "S73-141956e3834be7fb-1",
+        "S84-d11fd1a977f09fd4-1"
+      ],
+      "note": "Local PostgreSQL 18.6 recovery with PostgreSQL 18 Docker client tools. The script used a disposable cluster and simulator."
+    },
     {
       "id": "local-audit-and-capacity-2026-11-26",
       "source_sha256": "5b1f7abdbff8c291082f9b48be5a1713ac910098898dc654115a13c82b7d687e",
