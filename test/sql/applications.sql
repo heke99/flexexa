@@ -53,3 +53,64 @@ end;$test$;
 reset role;
 rollback;
 select 'PASS: boundaries, duplicate, secret, owner, suspended, anon, retry, stale worker, idempotency expiry; rolled back' as result;
+
+-- Verify fixed database hour windows, independent client budgets and retention.
+begin;
+insert into flexexa_acquisition.rate_limits(bucket, window_start, requests) values
+ ('global', date_trunc('hour', now()) - interval '1 hour', 300),
+ ('rate-limit-fixture-a', date_trunc('hour', now()) - interval '1 hour', 15),
+ ('rate-limit-fixture-expired', date_trunc('hour', now()) - interval '3 days', 1);
+set local role service_role;
+do $limits$
+declare
+ capability text := current_setting('flexexa.test_secret');
+ request jsonb := jsonb_build_object(
+  'email','rate-limit-fixture@example.invalid','first_name','Tekniskt','last_name','Test',
+  'annual_miles',1500,'car','Testbil','privacy_version','applications-2026-11-02-v1'
+ );
+ result jsonb;
+begin
+ for i in 1..15 loop
+  result := public.flexexa_applications('submit', capability, request || '{"network_hash":"rate-limit-fixture-a"}');
+  if result->>'ok' is distinct from 'true' then
+   raise exception 'An exhausted earlier hour blocked attempt % in the current window', i;
+  end if;
+ end loop;
+ result := public.flexexa_applications('submit', capability, request || '{"network_hash":"rate-limit-fixture-a"}');
+ if result->>'limited' is distinct from 'true' then raise exception 'The client limit allowed attempt 16'; end if;
+ result := public.flexexa_applications('submit', capability, request || '{"network_hash":"rate-limit-fixture-b"}');
+ if result->>'ok' is distinct from 'true' then raise exception 'One client exhausted another client budget'; end if;
+end;
+$limits$;
+reset role;
+
+update flexexa_acquisition.rate_limits set requests=299
+where bucket='global' and window_start=date_trunc('hour', now());
+set local role service_role;
+do $global$
+declare
+ capability text := current_setting('flexexa.test_secret');
+ request jsonb := '{"email":"rate-limit-fixture@example.invalid","privacy_version":"applications-2026-11-02-v1"}';
+ result jsonb;
+begin
+ result := public.flexexa_applications('submit', capability, request || '{"network_hash":"rate-limit-fixture-b"}');
+ if result->>'ok' is distinct from 'true' then raise exception 'The global limit rejected attempt 300'; end if;
+ result := public.flexexa_applications('submit', capability, request || '{"network_hash":"rate-limit-fixture-fresh"}');
+ if result->>'limited' is distinct from 'true' then raise exception 'A fresh client exceeded the global limit'; end if;
+ perform public.flexexa_applications('cleanup', capability);
+end;
+$global$;
+reset role;
+do $retention$
+begin
+ if exists(select 1 from flexexa_acquisition.rate_limits where bucket='rate-limit-fixture-expired') then
+  raise exception 'Rate limit metadata remained after its retention period';
+ end if;
+ if (select count(*) from flexexa_acquisition.rate_limits
+  where bucket='rate-limit-fixture-a' and window_start>=date_trunc('hour',now())-interval '1 hour') <> 2 then
+  raise exception 'Cleanup removed active hourly budgets';
+ end if;
+end;
+$retention$;
+rollback;
+select 'PASS: hourly client and global limits, previous window isolation and metadata retention; rolled back' as result;
