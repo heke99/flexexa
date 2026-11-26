@@ -9,10 +9,15 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { startGoTrue, verifyWithGoTrue } from './platform-inventory-gotrue.mjs';
 
 const backend = process.argv[2];
-if (!backend) throw new Error('Usage: node scripts/web/verify-platform-charging-inventory-native.mjs CHARGING_SUBSCRIPTION_CHECKOUT [--http|--browser]');
+if (!backend) throw new Error('Usage: node scripts/web/verify-platform-charging-inventory-native.mjs CHARGING_SUBSCRIPTION_CHECKOUT [--http|--browser|--gotrue]');
 const verifyBrowser = process.argv.includes('--browser');
+const useGoTrue = process.argv.includes('--gotrue');
+if (useGoTrue && (!process.env.FLEXEXA_GOTRUE_BINARY || verifyBrowser || process.argv.includes('--http'))) {
+  throw new Error('--gotrue requires FLEXEXA_GOTRUE_BINARY and runs independently of --http and --browser');
+}
 const requireBackend = createRequire(join(resolve(backend), 'package.json'));
 const { default: EmbeddedPostgres } = await import(requireBackend.resolve('embedded-postgres'));
 const { Pool } = requireBackend('pg');
@@ -33,21 +38,30 @@ admin.on('connect', client => {
   void closed.then(() => openConnections.delete(closed));
 });
 let started = false;
+let gotrue;
 try {
   await cluster.initialise();
   await cluster.start();
   started = true;
-  // Minimal fixture of the versioned canonical tables and hosted Auth catalog columns used by this migration.
   await admin.query(`
     create role anon nologin;
     create role authenticated nologin;
     create role service_role nologin;
     create schema auth;
+  `);
+  if (useGoTrue) {
+    gotrue = await startGoTrue(process.env.FLEXEXA_GOTRUE_BINARY, { admin, password, port });
+  } else {
+    await admin.query(`
+      create type auth.aal_level as enum ('aal1','aal2','aal3');
+      create table auth.users(id uuid primary key, deleted_at timestamptz, is_anonymous boolean not null default false, banned_until timestamptz);
+      create table auth.sessions(id uuid primary key, user_id uuid not null references auth.users, aal auth.aal_level, not_after timestamptz);
+    `);
+  }
+  // Minimal fixture for the canonical application tables read or written by the production inventory migration.
+  await admin.query(`
     create schema private;
     create schema flexexa_acquisition;
-    create type auth.aal_level as enum ('aal1','aal2','aal3');
-    create table auth.users(id uuid primary key, deleted_at timestamptz, is_anonymous boolean not null default false, banned_until timestamptz);
-    create table auth.sessions(id uuid primary key, user_id uuid not null references auth.users, aal auth.aal_level, not_after timestamptz);
     create table private.flexexa_machine_principals(auth_user_id uuid primary key references auth.users);
     create table flexexa_acquisition.settings(singleton boolean primary key, secret_hash text);
     create table public.platform_memberships(id uuid primary key, user_id uuid not null references auth.users, status text not null);
@@ -73,6 +87,24 @@ try {
     grant execute on function public.flexexa_charging_inventory(uuid) to authenticated;
   `);
   await admin.query(migration);
+  if (gotrue) await verifyWithGoTrue(gotrue, admin);
+  else await verifyInventory();
+} finally {
+  try {
+    if (gotrue) await gotrue.stop();
+  } finally {
+    try {
+      await admin.end();
+      // pg-pool can resolve end() before its clients have closed their sockets.
+      await Promise.all(openConnections);
+    } finally {
+      if (started) await cluster.stop();
+      await rm(scratch, { recursive:true, force:true });
+    }
+  }
+}
+
+async function verifyInventory() {
   const secret = randomBytes(32).toString('hex');
   const [actor, other, member, role, session, lowSession, foreignSession, tenantA, tenantB, hiddenTenant] = Array.from({ length:10 }, randomUUID);
   await admin.query("insert into flexexa_acquisition.settings values(true, encode(sha256(convert_to($1,'UTF8')),'hex'))", [secret]);
@@ -383,14 +415,5 @@ try {
         });
       }
     }
-  }
-} finally {
-  try {
-    await admin.end();
-    // pg-pool can resolve end() before its clients have closed their sockets.
-    await Promise.all(openConnections);
-  } finally {
-    if (started) await cluster.stop();
-    await rm(scratch, { recursive:true, force:true });
   }
 }
