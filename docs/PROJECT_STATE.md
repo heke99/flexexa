@@ -1,3 +1,5 @@
+[Ny masterplan för återstående arbete och fynd från 26 november](FLEXEXA_MASTERPLAN_2026-11-26.md)
+
 [Samlad status för hela Flexexa-masterplanen](progress/masterplan-samlad-status.md)
 
 # Checkpoint 2026-11-22

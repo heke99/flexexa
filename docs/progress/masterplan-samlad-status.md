@@ -1,5 +1,7 @@
 # Flexexa · samlad leverans- och verifieringsstatus
 
+[Ny masterplan för återstående rättningar och F-01–F-44](../FLEXEXA_MASTERPLAN_2026-11-26.md)
+
 Uppdaterad 24 november 2026. Samlar arbetet enligt masterplanen från 1 november och den reviderade byggordningen från 22 november. [Masterplan](../FLEXEXA_MASTERPLAN_2026-11-01.md) · [Byggordning](../FLEXEXA_REVISED_BUILD_ORDER_2026-11-22.md) · [Kravmatris R42–R58](masterplan-remaining-2026-11-22.md)
 
 ## 1. Grund, portal och klienter
