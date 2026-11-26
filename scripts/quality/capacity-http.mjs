@@ -6,7 +6,7 @@ import { mkdtemp, readFile, readdir, rm, statfs } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -136,12 +136,14 @@ const [numpyVersion, ortoolsVersion] = execFileSync(values.python,
 const migrations = (await readdir(join(checkout, 'database'))).filter(name => /^\d+.*\.sql$/u.test(name)).sort();
 assert.ok(!roamingModules || migrations.includes('054-roaming-cost-vehicle-groups.sql'),
   'Roaming cost load requires migration 054');
-const applicationFiles = ['src/service.mjs', 'src/read-model.mjs', ...migrations.map(name => `database/${name}`)];
-if (values.telemetry) applicationFiles.push('src/energy-service.mjs', 'src/energy-device-adapter.mjs');
-if (partnerModule) applicationFiles.push('src/partner-energy.mjs', 'src/product-access.mjs', 'src/http.mjs');
-if (roamingModules) applicationFiles.push('src/charging-evidence.mjs', 'src/roaming-cost-close.mjs',
-  'src/company-roaming-costs.mjs', 'src/roaming-cost-vehicle-groups.mjs');
-if (endurancePlanInterval !== null) applicationFiles.push('src/fleet-plan-worker.mjs', 'workers/fleet-planner/solver.py');
+const runtimeFiles = await readdir(join(checkout, 'src'), { recursive: true, withFileTypes: true });
+const applicationFiles = [
+  'package.json', 'package-lock.json',
+  ...runtimeFiles.filter(file => file.isFile())
+    .map(file => relative(checkout, join(file.parentPath, file.name)).split(sep).join('/')),
+  ...migrations.map(name => `database/${name}`),
+  'workers/fleet-planner/solver.py', 'workers/fleet-planner/requirements.lock.txt',
+].sort();
 const digest = createHash('sha256');
 for (const name of applicationFiles) digest.update(name).update('\0').update(await readFile(join(checkout, name)));
 const implementationSha256 = digest.digest('hex');
