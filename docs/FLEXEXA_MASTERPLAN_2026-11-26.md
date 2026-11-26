@@ -24,7 +24,7 @@ Fyndtabellernas nivåer kommer från granskningsrapporten. Bedömningen anger va
 | F-01 | Båda tiominuterstopparna och det skalade uthållighetsprovet passerade lokalt. | Kör hela dygnsprofilen med 12 000 fordon, tillräcklig lagring och full avstämning. |
 | F-02 | Den senaste verifierade sandbox- och produktionsbilden hade noll höga och kritiska ECR-fynd. | Skanna nästa exakta digest före aktivering. |
 | F-03 | Laddhistoriken har positiva lokala prov och negativa prov på skyddad preview. | Kör den inloggade mobilresan i sandbox, städa och publicera samma verifierade källa. |
-| F-04 | Signerad förnyelse med kredit och återspelning passerade i lokal Commerce. | Kör automatisk förnyelse från ett betalt v5-testköp och stäm av Stripe, worker och kundfaktura. |
+| F-04 | Signerad förnyelse med kredit och återspelning passerade i lokal Commerce. `bd44a12` kan återuppta kontrollen av samma testfaktura när klockan nått betalningstiden och Stripe ännu behandlar fakturan. | Kör automatisk förnyelse från ett betalt v5-testköp och stäm av Stripe, worker och kundfaktura. |
 | F-12 | Ansökningsvägen är återställd i drift. Plattformsinventeringen passerade med samma GoTrue-version lokalt som värden rapporterar. RPC och Edge version 3 är publicerade med verifierat avslag utan session. | Verifiera riktig operatörsfaktor och audit i värdmiljön. Kör ägarlänk, ansökan och faktisk mejlkvittens på samma kandidat. |
 | F-23 | Den publika kartläggningen och den behörighetsstyrda planeringen fungerar enligt det verifierade kontraktet. | Bekräfta omfattningen för den äldre specifikationens anonyma prisberäkning. Om den ingår krävs separat kvoterad förhandsberäkning utan styrmandat. |
 
