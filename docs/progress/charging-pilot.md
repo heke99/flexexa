@@ -42,6 +42,14 @@ R54-provet på `6147b61` körde två företag genom konto-API, ordinarie flottk�
 
 Officiell dokumentation för Easee Cloud, Zaptec Cloud och direkt OCPP 2.0.1 har jämförts mot samma krav för mätning, lokal reserv, kvittenskontroll och kapacitet. [Leverantörskandidater](charging-provider-candidates.md)
 
+### Verifierade enfasgränser i simulatorn
+
+Laddrevision `38d9896` använder platsens godkända gränser i watt för L1, L2 och L3 och en fast godkänd fas per ansluten simulatorladdpunkt. Den gemensamma solvermodellen begränsar både varje fas och platsens totala effekt i varje kvart. API:t och kön läser samma låsta godkännande. Ändrat godkännande gör äldre plan- eller kommandodata inaktuella. Om annan laddning redan pågår räknar workern den effekten under samma kontolås före ett nytt kommando.
+
+Fallet kördes genom HTTP, kö, Python-solver och simulator på en ren PostgreSQL 18.6 och vid uppgradering från migrering 063. Det verifierade att ändrad fasgräns stoppar en gammal plan och redan köade positiva kommandon. Samtidiga arbetare höll L1 till 1 600 W och L2 till 1 200 W. Med en redan pågående last på L1 avvisades en ny begäran som skulle överskrida fasbudgeten medan L2 kunde fortsätta. Uppgradering bevarade tidigare ofasade godkännanden. En äldre worker kan bara läsa ofasade godkännanden. Testdata och simulatoreffekter städades. [Verifieringsfall](../../../charging-subscription/test/energy-pilot-site.test.mjs)
+
+Migrering 064 och enfasprovet är lokalt verifierade. Fasta flerfaskopplingar, fysisk effekt och kWh samt den verkliga platsens adapter och mandat återstår.
+
 ### Laddboxmål i kWh
 
 Simulatorns kund-API tar emot `targetKwh` med precision ned till Wh. Målet binds till en färsk mätarställning och en identifierad mätarperiod. Vanlig ändring av mål, paus och återupptagning bevarar baslinjen. En ny baslinje kräver en uttrycklig begäran. Vid mätarbyte krävs en ny baslinje före omplanering. Köarbetaren kontrollerar återstående Wh och simulatorn tillämpar energigräns och tidsgräns för kommandot.
