@@ -154,6 +154,8 @@ CloudFormation slutförde `f08-0654bf8-session-logout-api` i `charging-subscript
 
 Produktionspaketet med samma källrevision och kanonisk namnrymd finns i S3 som `production/commerce-session-logout-0654bf8-7945d22e7c5238f621aa.zip`. S3-hash, storlek och föregående paket verifierades. Produktionsplanen `f08-0654bf8-session-logout-prod` är granskad och väntar i `AVAILABLE`. Parametrar och övrig mall matchar aktuell drift. Planen visar direkt ändring av API-kod och en härledd gatewayreferens utan resursersättning. Nästa steg är det positiva sessionsprovet i sandbox före aktivering och kontroll av produktionens separata databasindex.
 
+Sessionsprovet med GoTrue 2.199.0 kördes även på ett separat arkiv av den exakta releasekällan `0654bf8`. Endast testharnessen hämtades från integrationsgrenen. Två sessioner återkallades, ny lösenordsinloggning öppnade samma konto och historik, och kontrollen efteråt fann noll Auth- eller Commerce-testposter. Det inloggade provet på värdmiljön återstår. [Lokal körlogg](../../../scratch/f08-release-exact.OEB5SJZV/result.log)
+
 Det bakåtkompatibla indexet lades därefter ut separat i `charging_subscription`. Tabellen var 8 192 byte vid förkontrollen. Supabase journalförde migrationen som `20261126174623`. Återläsningen bekräftade giltigt och redo B-träd på `(principal_id, issuer)` i båda miljöerna och tvingande RLS. Föregående produktions-API gav readiness 200 före ändringen. Efter ändringen gav live och readiness 200 samt oinloggad sessionslista 401. [Produktions-readiness](https://4tni01gsqk.execute-api.eu-north-1.amazonaws.com/health/ready)
 
 CloudWatch rapporterade fem sandboxanrop med noll Lambda-fel och noll strypta anrop under uppföljningen av HTTPS-provet.
