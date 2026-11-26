@@ -119,6 +119,55 @@ test('storage guard preserves the reserve plus the largest decline seen between 
   } finally { disk.stop(); }
 });
 
+test('finishing waits for a pending guard probe and checks again after readback', async () => {
+  const periodic = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const mib = 1_048_576;
+  let probes = 0;
+  const deadline = setTimeout(() => started.reject(Error('No periodic probe')), 1_000);
+  const disk = await enduranceStorageGuard('fake-scratch', {
+    intervalMs: 1,
+    filesystem: async () => {
+      probes += 1;
+      if (probes === 1) return { bsize: mib, bavail: 6_500 };
+      if (probes === 2) {
+        started.resolve();
+        return periodic.promise;
+      }
+      return { bsize: mib, bavail: 900 };
+    },
+  });
+  try {
+    await started.promise;
+    const finished = disk.finish();
+    assert.equal(disk.signal.aborted, false);
+    assert.equal(probes, 2);
+    periodic.resolve({ bsize: mib, bavail: 6_400 });
+    assert.deepEqual(await finished, { minimumFreeMiB: 512, minimumObservedMiB: 900,
+      largestDropMiB: 5_500, stopThresholdMiB: 6_012, stopReason: 'SCRATCH_SPACE_LOW' });
+    assert.equal(disk.signal.reason, 'SCRATCH_SPACE_LOW');
+    assert.equal(probes, 3);
+  } finally {
+    clearTimeout(deadline);
+    disk.stop();
+  }
+});
+
+test('readback can update minimum storage after an endurance schedule stop', async () => {
+  const mib = 1_048_576;
+  const samples = [510, 495];
+  const disk = await enduranceStorageGuard('fake-scratch', {
+    observeAfterAbort: true, filesystem: async () => ({ bsize: mib, bavail: samples.shift() }),
+  });
+  try {
+    assert.equal(disk.signal.reason, 'SCRATCH_SPACE_LOW');
+    assert.deepEqual(await disk.finish(), { minimumFreeMiB: 512, minimumObservedMiB: 495,
+      largestDropMiB: 15, stopThresholdMiB: 527, stopReason: 'SCRATCH_SPACE_LOW' });
+  } finally {
+    disk.stop();
+  }
+});
+
 test('a read threshold or required denial failure rejects a completed capacity sample', () => {
   const passed = { withinProposedThresholds: true };
   const exceeded = { withinProposedThresholds: false };

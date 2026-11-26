@@ -617,45 +617,55 @@ async function scenario(cluster, name) {
     if (telemetry && !values['skip-reconnect'] && hasPhase('reconnect') && peakEvidence?.scheduleCompleted !== false) {
       telemetrySamples.push(await telemetry.measure('reconnect', profile.load.reconnect.durationSeconds));
     }
+    let reconciliation;
     if (endurance) {
-      const guard = await enduranceStorageGuard(scratchDir);
+      const guard = await enduranceStorageGuard(scratchDir, { observeAfterAbort: true });
+      enduranceEvidence = { startingFreeMiB, ...(storagePlan ? { storagePlan } : {}) };
       const options = { bounded: true, signal: guard.signal };
-      let result;
-      probe?.start();
       try {
-        result = await Promise.allSettled([
-          read(normalRate, enduranceSeconds, options),
-          telemetry.measure('normal', enduranceSeconds, options),
-          ...(endurancePlanInterval === null ? [] : [measureEndurancePlans({
-            request, fixtures, vehicles, db, runFleetPlanJob, solve: problem => solveFleet(problem, { python: values.python }),
-            durationSeconds: enduranceSeconds, intervalSeconds: endurancePlanInterval, signal: guard.signal,
-          })]),
-        ]);
+        let result;
+        probe?.start();
+        try {
+          result = await Promise.allSettled([
+            read(normalRate, enduranceSeconds, options),
+            telemetry.measure('normal', enduranceSeconds, options),
+            ...(endurancePlanInterval === null ? [] : [measureEndurancePlans({
+              request, fixtures, vehicles, db, runFleetPlanJob, solve: problem => solveFleet(problem, { python: values.python }),
+              durationSeconds: enduranceSeconds, intervalSeconds: endurancePlanInterval, signal: guard.signal,
+            })]),
+          ]);
+        } finally {
+          profiles.endurance = probe?.stop();
+        }
+        for (const completed of result) if (completed.status === 'rejected') throw completed.reason;
+        const [httpLoad, telemetryLoad, planWorkload] = result.map(completed => completed.value);
+        readSamples.push(httpLoad);
+        telemetrySamples.push(telemetryLoad);
+        enduranceEvidence.scheduleCompleted = !guard.signal.aborted
+          && httpLoad.requests === httpLoad.plannedRequests && telemetryLoad.scheduled === telemetryLoad.planned;
+        if (planWorkload) enduranceEvidence.planWorkload = planWorkload;
+        try {
+          reconciliation = await telemetry.reconcile(request, fixtures, { streaming: true });
+          const { rows: [footprint] } = await pool.query(`
+            SELECT (SELECT count(*)::int FROM charging_subscription.app_sessions) AS sessions,
+              pg_total_relation_size(to_regclass('charging_subscription.simulated_energy_telemetry')) AS telemetry_bytes,
+              pg_database_size(current_database()) AS database_bytes,
+              (SELECT coalesce(sum(size),0) FROM pg_ls_waldir()) AS wal_bytes,
+              (SELECT temp_bytes FROM pg_stat_database WHERE datname=current_database()) AS cumulative_temp_bytes
+          `);
+          enduranceEvidence.identity = { ...stats(), storedSessions: footprint.sessions, syntheticTokenLifetimeSeconds: tokenLifetime };
+          enduranceEvidence.telemetryRelationBytes = footprint.telemetry_bytes === null ? null : Number(footprint.telemetry_bytes);
+          enduranceEvidence.postgresStorageAtReadback = { databaseBytes: Number(footprint.database_bytes),
+            walBytes: Number(footprint.wal_bytes), cumulativeTempBytes: Number(footprint.cumulative_temp_bytes) };
+        } catch (error) {
+          if (error?.code !== '53100') throw error;
+          enduranceEvidence.readbackError = 'POSTGRES_DISK_FULL';
+        }
       } finally {
-        profiles.endurance = probe?.stop();
-        enduranceEvidence = { startingFreeMiB, storage: guard.stop(), ...(storagePlan ? { storagePlan } : {}) };
+        enduranceEvidence.storage = await guard.finish();
       }
-      for (const completed of result) if (completed.status === 'rejected') throw completed.reason;
-      const [httpLoad, telemetryLoad, planWorkload] = result.map(completed => completed.value);
-      readSamples.push(httpLoad);
-      telemetrySamples.push(telemetryLoad);
-      enduranceEvidence.scheduleCompleted = !guard.signal.aborted
-        && httpLoad.requests === httpLoad.plannedRequests && telemetryLoad.scheduled === telemetryLoad.planned;
-      if (planWorkload) enduranceEvidence.planWorkload = planWorkload;
-    }
-    const reconciliation = await telemetry?.reconcile(request, fixtures, { streaming: endurance });
-    if (endurance) {
-      const { rows: [footprint] } = await pool.query(`
-        SELECT (SELECT count(*)::int FROM charging_subscription.app_sessions) AS sessions,
-          pg_total_relation_size(to_regclass('charging_subscription.simulated_energy_telemetry')) AS telemetry_bytes,
-          pg_database_size(current_database()) AS database_bytes,
-          (SELECT coalesce(sum(size),0) FROM pg_ls_waldir()) AS wal_bytes,
-          (SELECT temp_bytes FROM pg_stat_database WHERE datname=current_database()) AS cumulative_temp_bytes
-      `);
-      enduranceEvidence.identity = { ...stats(), storedSessions: footprint.sessions, syntheticTokenLifetimeSeconds: tokenLifetime };
-      enduranceEvidence.telemetryRelationBytes = footprint.telemetry_bytes === null ? null : Number(footprint.telemetry_bytes);
-      enduranceEvidence.postgresStorageAtReadback = { databaseBytes: Number(footprint.database_bytes),
-        walBytes: Number(footprint.wal_bytes), cumulativeTempBytes: Number(footprint.cumulative_temp_bytes) };
+    } else {
+      reconciliation = await telemetry?.reconcile(request, fixtures);
     }
     assert.deepEqual(poolErrors, []);
     const readThresholdsPassed = httpSamplesMeetThresholds(readSamples);
@@ -680,7 +690,8 @@ async function scenario(cluster, name) {
     'A mixed route delivered an unexpected payload or authorized a denied request');
     if (!readThresholdsPassed || telemetrySamples.some(sample => !sample.allObservationsCommitted)) process.exitCode = 2;
     if (peakEvidence?.scheduleCompleted === false || (endurance && !enduranceEvidence.scheduleCompleted)) process.exitCode = 2;
-    if (enduranceEvidence?.planWorkload && !enduranceEvidence.planWorkload.allIntervalsCompleted) process.exitCode = 2;
+    if (enduranceEvidence?.storage.stopReason || enduranceEvidence?.readbackError
+      || (enduranceEvidence?.planWorkload && !enduranceEvidence.planWorkload.allIntervalsCompleted)) process.exitCode = 2;
   } finally {
     if (listener) await close(listener);
     await Promise.all(pools.map(currentPool => currentPool.end()));

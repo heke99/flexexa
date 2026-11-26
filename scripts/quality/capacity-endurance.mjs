@@ -60,15 +60,15 @@ export async function readEnduranceStoragePlan(samplePath, budgetPath, scratchDi
   return projectEnduranceStorage(JSON.parse(sample), disk.bsize * disk.bavail, JSON.parse(budget));
 }
 
-export async function enduranceStorageGuard(path, { filesystem = statfs, intervalMs = 15_000 } = {}) {
+export async function enduranceStorageGuard(path, {
+  filesystem = statfs, intervalMs = 15_000, observeAfterAbort = false,
+} = {}) {
   const controller = new AbortController();
   let previousFreeMiB = null;
   let minimumObservedMiB = Infinity;
   let largestDropMiB = 0;
-  let probeInProgress = false;
-  async function probe() {
-    if (probeInProgress || controller.signal.aborted) return;
-    probeInProgress = true;
+  let probeInProgress;
+  async function readFreeSpace() {
     try {
       const data = await filesystem(path);
       const freeMiB = Math.floor(data.bsize * data.bavail / mebibyte);
@@ -79,9 +79,12 @@ export async function enduranceStorageGuard(path, { filesystem = statfs, interva
       if (freeMiB <= minimumFreeMiB + largestDropMiB) controller.abort('SCRATCH_SPACE_LOW');
     } catch {
       controller.abort('SCRATCH_SPACE_UNAVAILABLE');
-    } finally {
-      probeInProgress = false;
     }
+  }
+  function probe() {
+    if (probeInProgress || (controller.signal.aborted && !observeAfterAbort)) return probeInProgress;
+    probeInProgress = readFreeSpace().finally(() => { probeInProgress = undefined; });
+    return probeInProgress;
   }
   await probe();
   const interval = setInterval(probe, intervalMs);
@@ -89,14 +92,21 @@ export async function enduranceStorageGuard(path, { filesystem = statfs, interva
   const interrupt = () => controller.abort('INTERRUPTED');
   process.once('SIGINT', interrupt);
   process.once('SIGTERM', interrupt);
+  function stop() {
+    clearInterval(interval);
+    process.removeListener('SIGINT', interrupt);
+    process.removeListener('SIGTERM', interrupt);
+    return { minimumFreeMiB, minimumObservedMiB: Number.isFinite(minimumObservedMiB) ? minimumObservedMiB : null,
+      largestDropMiB, stopThresholdMiB: minimumFreeMiB + largestDropMiB, stopReason: controller.signal.reason ?? null };
+  }
   return {
     signal: controller.signal,
-    stop() {
+    stop,
+    async finish() {
       clearInterval(interval);
-      process.removeListener('SIGINT', interrupt);
-      process.removeListener('SIGTERM', interrupt);
-      return { minimumFreeMiB, minimumObservedMiB: Number.isFinite(minimumObservedMiB) ? minimumObservedMiB : null,
-        largestDropMiB, stopThresholdMiB: minimumFreeMiB + largestDropMiB, stopReason: controller.signal.reason ?? null };
+      await probeInProgress;
+      await probe();
+      return stop();
     },
   };
 }
