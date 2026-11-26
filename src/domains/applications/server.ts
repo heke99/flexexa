@@ -70,12 +70,12 @@ export function reportApplicationFailure(action: string, error: unknown) {
  return { failure, requestId, headers };
 }
 
-export function networkHash(request: Request) {
+export function networkHash(request: Request, scope = "applications-network") {
  // Vercel owns this header at its ingress. Every other environment shares a
  // conservative bucket until it has an explicitly configured trusted source.
  const address = process.env.VERCEL === "1" ? request.headers.get("x-vercel-forwarded-for")?.trim() : undefined;
  const identity = address && isIP(address) ? address : "unknown";
- return createHmac("sha256", settings().secret).update("applications-network:" + identity).digest("hex");
+ return createHmac("sha256", settings().secret).update(scope + ":" + identity).digest("hex");
 }
 
 export function applicationTestStatus(email: string): boolean | null {

@@ -1,6 +1,7 @@
 import {unstable_cache} from "next/cache";
 import {after,NextResponse} from "next/server";
 import {rpc,networkHash,sendPendingEmails,validOrigin,reportApplicationFailure,ApplicationError,settings,applicationTestStatus} from "@/domains/applications/server";
+import {requireStatsQuota} from "@/domains/applications/stats-quota";
 import {validateApplication} from "@/domains/applications/validation";
 export const maxDuration=120;
 export const revalidate=0;
@@ -23,10 +24,16 @@ const publicStats = () => unstable_cache(
  refreshPublicStats, ["flexexa-application-totals", settings().url], { revalidate: 15 },
 )();
 
-export async function GET() {
+export async function GET(request: Request) {
  try {
+  await requireStatsQuota(request);
   return NextResponse.json(await publicStats(), { headers: { "Cache-Control": "no-store" } });
  } catch (error) {
+  if (error instanceof ApplicationError && error.code === "STATS_RATE_LIMITED" && error.retryAfter) {
+   return NextResponse.json({error:"För många försök. Försök igen senare."}, {
+    status:429, headers:{"Cache-Control":"no-store","Retry-After":error.retryAfter},
+   });
+  }
   const { failure, requestId, headers } = reportApplicationFailure("stats", error);
   return NextResponse.json({ error: "Antalet kan inte hämtas just nu.", requestId }, { status: failure.status, headers });
  }
