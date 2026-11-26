@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -64,22 +65,55 @@ test('unavailable scratch storage stops the schedule before issuing a request', 
 });
 
 
-test('24-hour storage preflight reserves space beyond the measured telemetry relation', () => {
-  const sample = { scope: 'local_loopback_native_postgres', phase: 'endurance', revision: 'local-fixture',
-    endurance: { scheduleCompleted: true, telemetryRelationBytes: 46_751_744 },
-    telemetry: { samples: [{ committed: 138_000, allObservationsCommitted: true }],
-      reconciliation: { history: { available: true, observations: 138_003 } } } };
+test('24-hour preflight rejects the previously insufficient volume and short samples retain the long-run floor', () => {
+  const sample = { scope: 'local_loopback_native_postgres', phase: 'endurance', revision: 'short-fixture',
+    endurance: { scheduleCompleted: true, telemetryRelationBytes: 46_751_744,
+      storage: { minimumObservedMiB: 7_000 } },
+    telemetry: { samples: [{ committed: 138_000, dropped: 0, scheduled: 138_000, allObservationsCommitted: true }],
+      reconciliation: { incorrectRows: 0, history: { available: true, observations: 138_003 } } } };
+  const budget = { walMiB: 512, temporaryMiB: 128, otherRelationsMiB: 256, parallelBuildMiB: 0, sampleStartingFreeMiB: 7_200 };
   const mib = 1_048_576;
-  const short = projectEnduranceStorage(sample, 4_721 * mib);
-  assert.equal(short.projectedRows, 19_872_003);
-  assert.equal(short.projectedRelationMiB, 6_421);
-  assert.equal(short.minimumRequiredMiB, 6_933);
-  assert.equal(short.shortfallMiB, 2_212);
-  assert.equal(short.fitsRelationAndGuard, false);
-  assert.equal(projectEnduranceStorage(sample, short.minimumRequiredMiB * mib).fitsRelationAndGuard, true);
-  assert.throws(() => projectEnduranceStorage({ ...sample, phase: 'peak' }, 10_000 * mib), /completed native endurance/);
+  const forecast = projectEnduranceStorage(sample, 8_257 * mib, budget);
+  assert.equal(forecast.projectedRows, 19_872_003);
+  assert.equal(forecast.projectedRelationMiB, 7_714);
+  assert.equal(forecast.nonTelemetryMiB, 1_245);
+  assert.equal(forecast.minimumRequiredMiB, 9_471);
+  assert.equal(forecast.shortfallMiB, 1_214);
+  assert.equal(forecast.fitsStorageBudget, false);
+  assert.equal(projectEnduranceStorage(sample, 9_471 * mib, budget).fitsStorageBudget, true);
+  const withBuild = projectEnduranceStorage(sample, 9_471 * mib, { ...budget, parallelBuildMiB: 512 });
+  assert.equal(withBuild.nonTelemetryMiB, 1_757);
+  assert.equal(withBuild.fitsStorageBudget, false);
+  assert.throws(() => projectEnduranceStorage({ ...sample, phase: 'peak' }, 10_000 * mib, budget), /native endurance report/);
 });
 
+test('storage-stopped evidence calibrates storage and preserves all recorded losses', () => {
+  const sample = { scope: 'local_loopback_native_postgres', phase: 'endurance', revision: 'aborted-fixture',
+    endurance: { scheduleCompleted: false, telemetryRelationBytes: 6_952_026_112,
+      storage: { minimumObservedMiB: 511, stopReason: 'SCRATCH_SPACE_LOW' } },
+    telemetry: { samples: [{ committed: 17_081_015, dropped: 73, scheduled: 17_081_088, allObservationsCommitted: false }],
+      reconciliation: { incorrectRows: 0, history: { available: true, observations: 17_081_018 } } } };
+  const budget = { walMiB: 512, temporaryMiB: 128, otherRelationsMiB: 256, parallelBuildMiB: 256, sampleStartingFreeMiB: 8_257 };
+  const forecast = projectEnduranceStorage(sample, 8_257 * 1_048_576, budget);
+  assert.equal(forecast.sampleStoppedForStorage, true);
+  assert.equal(forecast.minimumRequiredMiB, 9_727);
+  assert.equal(sample.telemetry.samples[0].dropped, 73);
+  sample.telemetry.samples[0].dropped = 72;
+  assert.throws(() => projectEnduranceStorage(sample, 8_257 * 1_048_576, budget), /account for scheduled observations/);
+});
+
+test('storage guard preserves the reserve plus the largest decline seen between checks', async () => {
+  const samples = [600, 540];
+  const disk = await enduranceStorageGuard('fake-scratch', {
+    intervalMs: 1, filesystem: async () => ({ bsize: 1_048_576, bavail: samples.shift() }),
+  });
+  try {
+    await delay(30);
+    assert.equal(disk.signal.reason, 'SCRATCH_SPACE_LOW');
+    assert.deepEqual(disk.stop(), { minimumFreeMiB: 512, minimumObservedMiB: 540,
+      largestDropMiB: 60, stopThresholdMiB: 572, stopReason: 'SCRATCH_SPACE_LOW' });
+  } finally { disk.stop(); }
+});
 
 test('a read threshold or required denial failure rejects a completed capacity sample', () => {
   const passed = { withinProposedThresholds: true };

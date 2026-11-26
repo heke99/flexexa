@@ -117,16 +117,16 @@ Långfasen använder histogram med fast minnesåtgång för ungefärliga p95/p99
 
 När testtoken förnyas behålls sessions-ID, OAuth-klient och ursprunglig inloggningstid. Identitetsstubben behåller högst två testtoken per session så att ett pågående anrop kan slutföras under förnyelsen. Medgivandet gäller hela den valda fasen med marginal. Använd `--fixture-token-seconds 5` för att prova flera förnyelser under ett kort prov. Standardvärdet är en timme. Autentiseringsflödet använder den ordinarie API-verifieraren med en lokal syntetisk identitetsrespons.
 
-En dag vid 230 observationer/s schemalägger 19 872 000 observationer plus förkontroller. Ange `--scratch-dir` till en lokal testdisk som rymmer telemetritabell och index, WAL och tillfälligt utrymme för avstämningen. Provet kontrollerar ledigt utrymme före schemaläggning och sedan var femtonde sekund. Under 512 MiB ledigt stoppar schemaläggningen och pågående anrop får gå klart. Provet rapporterar minsta observerade lediga utrymme och telemetrirelationens storlek inklusive index. Ett avbrutet schema ger exitkod 2 efter avstämning.
+En dag vid 230 observationer/s schemalägger 19 872 000 observationer plus förkontroller. Ange `--scratch-dir` till en lokal testdisk som rymmer telemetritabell och index, WAL, övriga relationer, temporärt avstämningsutrymme och eventuell bygglast. Provet kontrollerar disken före schemaläggning och därefter var femtonde sekund. Det stoppar ny schemaläggning vid 512 MiB plus det största observerade utrymmesfallet mellan två avläsningar. Redan pågående anrop får gå klart. Ett avbrutet schema ger exitkod 2 efter avstämning. Ett nytt, större utrymmesfall mellan avläsningar kan fortfarande passera stoppreserven.
 
-Använd ett slutfört lokalt uthållighetsprov med sparad `telemetryRelationBytes` och avstämd telemetrihistorik som underlag för dygnets utrymmesberäkning.
+F-01 använder ett slutfört eller utrymmesstoppat uthållighetsprov med `telemetryRelationBytes` och avstämd historik. Långprovet på `bc67c7f` kalibrerar den lägsta räknade storleken per observation. Förkontrollen lägger till den större av uppmätt övrig förbrukning och budgeten för WAL och andra relationer. Reserven för temporära avstämningsfiler och eventuell parallell bygglast adderas separat. Körningen rapporterar databasens filstorlek, WAL-storlek vid slutavläsning och databasens kumulativa temporära skrivningar. De två sistnämnda måtten är en punktmätning respektive en ackumulerad mängd.
 
 ```sh
 node scripts/quality/capacity-storage.mjs \
-  --sample /path/to/completed-endurance.jsonl --scratch-dir /path/to/scratch
+  --sample /path/to/endurance.jsonl --budget /path/to/storage-budget.json --scratch-dir /path/to/scratch
 ```
 
-Förkontrollen läser filsystemets lediga utrymme. Den räknar upp uppmätta byte per observation och reserverar 512 MiB för stoppgränsen. Exitkod 2 anger att den uppskattade telemetrirelationen och reserven behöver mer utrymme. WAL, andra relationer och temporära avstämningsfiler kräver utrymme utöver uppskattningen. Tiominutersprovet på `9ae60bb` innehöll 138 003 lagrade observationer och 46 751 744 byte för tabellen och dess index. Det motsvarar cirka 6 421 MiB för 19 872 003 observationer och 6 933 MiB inklusive reserven.
+Budgetfilen anger `walMiB`, `temporaryMiB`, `otherRelationsMiB` och `parallelBuildMiB` i MiB. Ange noll för `parallelBuildMiB` när byggjobb använder annan volym. För äldre prover anger `sampleStartingFreeMiB` det lediga utrymmet verifierat i det provets förkontroll. Exitkod 2 betyder att prognosen och stoppreserven behöver större volym. Även den nya prognosen ska kontrolleras mot observerad WAL- och temporär användning för den valda miljön. Fullt dygn kräver samma budget och mätunderlag i lastverktyget, som gör egen förkontroll före start av PostgreSQL.
 
 Åttasekundersprovet på laddrevision `119a50fb7f8fcded7752b5216bf62a4abede57bb` gav 800 av 800 väntade HTTP-utfall och 1 840 av 1 840 beständiga observationer. Alla 1 843 historikrader stämdes av, varav 463 med mätarepok. Provet gjorde 172 tokenförnyelser med 140 skapade syntetiska sessioner, 130 använda och lagrade sessionsposter samt 230 kvarhållna token. Telemetritabellen med index upptog 712 704 byte vid slutet av körningen. Tre enhetstester verifierade förnyelse, latensräkning och avbruten schemaläggning vid otillgänglig testdisk. Hela dygnsprovet återstår.
 
@@ -331,18 +331,21 @@ Den efterföljande tiominuterstoppen på `bc67c7f` med testverktyget `f1b9152` a
 
 Högsta läs-p95 var 81,7 ms för fordonssökningen. Första fordonslistan gav 36,8 ms, partnerrutten 54,0 ms och den förseglade fordonssummeringen 52,9 ms. Telemetri-p95 var 6,0 ms. Vid 9 minuter och 39 sekunder tog PostgreSQL:s datakatalog 513 MiB, varav 353 MiB var WAL och 160 MiB var `base`. Minsta lediga utrymme var 7 594 MiB. Provet gav exitkod 0. Det tidigare provet med gemensam pool redovisas ovan och gäller en annan revisionskombination. Poolindelningens enskilda effekt återstår att mäta i jämförbara upprepade prov.
 
-### Start av lokalt dygnsprov
+### Det avbrutna lokala dygnsprovet och ny förkontroll
 
-Den 23 november 2026 kl. 15:07:46 UTC startade ett lokalt test med 86 400 sekunders planerad blandlast från samma revisionspar och poolindelning. Schemat erbjuder 100 HTTP-anrop och 230 observationer per sekund med förseglad roamingekonomi och syntetiska identiteter. Ett rådgivande planjobb per minut ger 1 440 schemalagda jobb om hela provet genomförs. Testtoken har 15 sekunders giltighet för att prova förnyelse.
+Det tidigare dygnsprovet på `bc67c7f` startade den 23 november 2026 kl. 15:07:46 UTC och stoppade efter 20 h 38 min med 511 MiB ledigt. Schemat nådde 7 426 560 HTTP-anrop och 17 081 088 telemetriobservationer. 76 schemalagda HTTP-anrop och 73 schemalagda observationer nådde lastgeneratorns kötak. 1 238 av 1 440 planjobb slutfördes. Avstämningen verifierade 17 081 018 historikrader inklusive förkontroller och mätte 6 952 026 112 byte för telemetritabellen med index. Den tillfälliga databasen togs bort.
 
-Vid start fanns 8 257 MiB ledigt. Förkontrollens uppskattade 6 933 MiB för telemetrirelation och stoppreserv lämnade 1 324 MiB till WAL, andra relationer och temporära filer. Provet kontrollerar utrymmet löpande och stannar före schemaläggning när det understiger 512 MiB. Efter stopp eller full tid inväntar det pågående operationer, stämmer av data och tar bort den disponibla databasen. Slutrapporten omfattar lokalt schemalagda anrop, simulatortelemetri och rådgivande planjobb. Separat verifiering återstår för driftsatta klienter, riktig leverantörstrafik, fakturajobb och webhookåterspelning under 24 timmar.
+Det mätunderlaget ger en dygnsprognos på 7 714 MiB för telemetritabell och index, jämfört med den tidigare uppskattningen på 6 421 MiB från tiominutersprovet. Avläsningarna från före och under dygnsprovet visar minst 1 117 MiB annan förbrukning. Med 512 MiB i stoppreserv och provbudgeten på 128 MiB för temporär avstämning kräver förkontrollen minst 9 471 MiB vid en disponibel volym utan parallell bygglast. Det tidigare lediga utrymmet på 8 257 MiB underkänns nu. En angiven byggreserv adderas även när den tidigare förbrukningen var större än budgeten för WAL och andra relationer.
 
 ```sh
 node scripts/quality/capacity-http.mjs \
   --charging /path/to/charging-subscription --python /path/to/fleet-venv/bin/python \
   --scratch-dir /path/to/scratch --scenario concentrated --phase endurance --endurance-seconds 86400 \
+  --storage-sample /path/to/endurance.jsonl --storage-budget /path/to/storage-budget.json \
   --endurance-plan-interval-seconds 60 --fixture-token-seconds 15 \
   --telemetry --metered-observations --mixed-routes --roaming-cost-routes --split-pools
 ```
 
-Den pågående dygnskörningen har en separat lokal bevakare i `/workspace/scratch/r51-integrated-split/verify-day-result.mjs`. Den påverkar inte provets databas eller trafik. När körningen avslutas skriver den `24h-verdict.json` med kontroller för körstatus, exakt revision och poolkonfiguration, 8 640 000 läsanrop, 19 872 000 telemetriobservationer, 1 440 planjobb, avstämd historik och borttagen testdatabas. Resultatkontrollen provades med syntetiska godkända och underkända utfall. Ett godkänt resultat gäller den lokala lasten.
+En körd förkontroll med 7 516 MiB ledigt gav kod 2. Testverktyget rapporterade samma prognos och avbröt före start av PostgreSQL. Två separata fyrasekundersprov med nativ PostgreSQL och 12 000 fordon per fördelning gav vardera 400 väntade HTTP-utfall och 920 sparade observationer. PostgreSQL:s storleksmått lästes tillbaka och båda testdatabaserna städades.
+
+Fullt omprov och produktionslik acceptans för driftsatta klienter, fysisk leverantörstrafik, ekonomijobb och webhookåterspelning återstår.

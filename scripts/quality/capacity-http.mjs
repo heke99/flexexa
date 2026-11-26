@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, statfs } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { enduranceStorageGuard } from './capacity-endurance.mjs';
+import { enduranceStorageGuard, readEnduranceStoragePlan } from './capacity-endurance.mjs';
 import { measureEndurancePlans } from './capacity-endurance-plans.mjs';
 import { capacityHttpProbe } from './capacity-http-profile.mjs';
 import { capacityIdentity } from './capacity-identity.mjs';
@@ -42,6 +42,8 @@ const { values } = parseArgs({ options: {
   'endurance-plan-interval-seconds': { type: 'string' },
   'fixture-token-seconds': { type: 'string' },
   'scratch-dir': { type: 'string' },
+  'storage-sample': { type: 'string' },
+  'storage-budget': { type: 'string' },
 } });
 assert.ok(values.charging, 'Supply --charging with the path to the charging-subscription checkout');
 assert.ok(!values['skip-reconnect'] || values.telemetry, '--skip-reconnect requires --telemetry');
@@ -79,6 +81,18 @@ if (endurance) {
   assert.ok(Number.isInteger(tokenLifetime) && tokenLifetime >= 5 && tokenLifetime <= 3_600, 'Invalid fixture token lifetime');
 }
 const scratchDir = resolve(values['scratch-dir'] ?? tmpdir());
+const storageSample = values['storage-sample'], storageBudget = values['storage-budget'];
+assert.ok((!storageSample && !storageBudget) || (endurance && storageSample && storageBudget),
+  '--storage-sample and --storage-budget must be supplied together for endurance');
+assert.ok(enduranceSeconds !== profile.load.enduranceSeconds || (storageSample && storageBudget),
+  'The full endurance profile requires --storage-sample and --storage-budget');
+const storagePlan = storageSample ? await readEnduranceStoragePlan(storageSample, storageBudget, scratchDir) : null;
+if (storagePlan && enduranceSeconds === profile.load.enduranceSeconds && !storagePlan.fitsStorageBudget) {
+  console.log(JSON.stringify({ scope: 'local_endurance_storage_preflight', storagePlan }));
+  process.exit(2);
+}
+const startingDisk = endurance ? await statfs(scratchDir) : null;
+const startingFreeMiB = startingDisk ? Math.floor(startingDisk.bsize * startingDisk.bavail / 1_048_576) : null;
 const checkout = resolve(values.charging);
 const localRequire = createRequire(join(checkout, 'package.json'));
 const importFile = path => import(pathToFileURL(path).href);
@@ -593,7 +607,7 @@ async function scenario(cluster, name) {
         ]);
       } finally {
         profiles.endurance = probe?.stop();
-        enduranceEvidence = { storage: guard.stop() };
+        enduranceEvidence = { startingFreeMiB, storage: guard.stop(), ...(storagePlan ? { storagePlan } : {}) };
       }
       for (const completed of result) if (completed.status === 'rejected') throw completed.reason;
       const [httpLoad, telemetryLoad, planWorkload] = result.map(completed => completed.value);
@@ -607,10 +621,15 @@ async function scenario(cluster, name) {
     if (endurance) {
       const { rows: [footprint] } = await pool.query(`
         SELECT (SELECT count(*)::int FROM charging_subscription.app_sessions) AS sessions,
-          pg_total_relation_size(to_regclass('charging_subscription.simulated_energy_telemetry')) AS telemetry_bytes
+          pg_total_relation_size(to_regclass('charging_subscription.simulated_energy_telemetry')) AS telemetry_bytes,
+          pg_database_size(current_database()) AS database_bytes,
+          (SELECT coalesce(sum(size),0) FROM pg_ls_waldir()) AS wal_bytes,
+          (SELECT temp_bytes FROM pg_stat_database WHERE datname=current_database()) AS cumulative_temp_bytes
       `);
       enduranceEvidence.identity = { ...stats(), storedSessions: footprint.sessions, syntheticTokenLifetimeSeconds: tokenLifetime };
       enduranceEvidence.telemetryRelationBytes = footprint.telemetry_bytes === null ? null : Number(footprint.telemetry_bytes);
+      enduranceEvidence.postgresStorageAtReadback = { databaseBytes: Number(footprint.database_bytes),
+        walBytes: Number(footprint.wal_bytes), cumulativeTempBytes: Number(footprint.cumulative_temp_bytes) };
     }
     assert.deepEqual(poolErrors, []);
     const readThresholdsPassed = httpSamplesMeetThresholds(readSamples);
