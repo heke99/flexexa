@@ -48,3 +48,7 @@ Den 23 november rapporterade CloudFormation `UPDATE_COMPLETE`, ECS två av två 
 Detta verifierar tillgängligheten för de artefakter och konfigurationsreferenser en återställning behöver. Själva återställningen från en hanterad databasbackup och avstämning av verkliga externa effekter återstår. Produktionsstacken saknade också fortsatt konfigurerad SNS-mottagare.
 
 Körbok för nästa steg finns i [Återställning från hanterad Supabase-backup](r57-managed-restore.md).
+
+### Omprov på aktuell laddrevision
+
+Laddrevision `bd44a12` passerade samma lokala återställningsprov. Källan stängdes före återläsning till ett separat PostgreSQL 18.6-kluster. Provet bevarade 12 000 profiler, 24 000 sessioner och 60 poster i migrationsjournalen. API-rollen läste 6 000 egna och noll främmande profiler. Det osäkra kommandot stämdes av till 1 000 Wh med ett enda utskick och en simulatoreffekt. Från stängd källa till avstämt kommando tog det 5 943 ms med klientverktyg i en lokal container. [Körlogg](../../../scratch/flexexa-r57-current.686OfQNc/result.log)
