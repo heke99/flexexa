@@ -16,59 +16,40 @@ export class ApplicationError extends Error {
  }
 }
 
-function serviceKey() {
- const key = process.env.FLEXEXA_APPLICATIONS_SERVICE_KEY;
- if (!key || /^(sb_publishable_|anon)/.test(key)) throw new ApplicationError("APPLICATIONS_NOT_CONFIGURED", 503);
- return key;
-}
-
-async function upstream(url: string, options: RequestInit) {
+async function callRpc<T>(action: ServerAction | AdminAction, data: Record<string, unknown>, token?: string): Promise<T> {
+ const { url, key, secret } = settings();
+ let response: Response;
  try {
-  return await fetch(url, { ...options, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(15000) });
+  response = await fetch(url + "/functions/v1/flexexa-applications", {
+   method: "POST",
+   headers: { apikey: key, ...(token && { Authorization: `Bearer ${token}` }), "Content-Type": "application/json" },
+   body: JSON.stringify({ action, secret, data }),
+   cache: "no-store", redirect: "error", signal: AbortSignal.timeout(15000),
+  });
  } catch (error) {
   if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
    throw new ApplicationError("UPSTREAM_TIMEOUT", 504);
   }
   throw new ApplicationError("UPSTREAM_UNAVAILABLE", 503);
  }
-}
-
-async function callRpc<T>(name: string, body: Record<string, unknown>): Promise<T> {
- const { url } = settings();
- const key = serviceKey();
- const response = await upstream(url + "/rest/v1/rpc/" + name, {
-  method: "POST",
-  headers: { apikey: key, ...(!key.startsWith("sb_secret_") && { Authorization: `Bearer ${key}` }), "Content-Type": "application/json" },
-  body: JSON.stringify(body),
- });
+ if (token && response.status === 401) throw new ApplicationError("UNAUTHENTICATED", 401);
+ if (token && response.status === 403) throw new ApplicationError("ACCESS_DENIED", 403);
  if (response.status === 429) throw new ApplicationError("RATE_LIMITED", 429);
- if (name === "flexexa_applications_admin" && response.status === 403) {
-  throw new ApplicationError("ACCESS_DENIED", 403);
- }
+ if (response.status === 504) throw new ApplicationError("UPSTREAM_TIMEOUT", 504);
  if (!response.ok) throw new ApplicationError("DATABASE_UNAVAILABLE", 503);
  try { return await response.json(); }
  catch { throw new ApplicationError("INVALID_DATABASE_RESPONSE", 502); }
 }
 
-export async function rpc<T = Record<string, unknown>>(action: ServerAction, data: Record<string, unknown> = {}): Promise<T> {
- const { secret } = settings();
- return callRpc<T>("flexexa_applications", { p_action: action, p_secret: secret, p_data: data });
+export function rpc<T = Record<string, unknown>>(action: ServerAction, data: Record<string, unknown> = {}): Promise<T> {
+ return callRpc<T>(action, data);
 }
 
 export async function adminRpc<T = Record<string, unknown>>(action: AdminAction, token: string, data: Record<string, unknown> = {}): Promise<T> {
- const { url, key, secret } = settings();
  if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token) || token.length > 16384) {
   throw new ApplicationError("UNAUTHENTICATED", 401);
  }
- const response = await upstream(url + "/auth/v1/user", { headers: { apikey: key, Authorization: `Bearer ${token}` } });
- if (response.status === 401 || response.status === 403) throw new ApplicationError("UNAUTHENTICATED", 401);
- if (response.status === 429) throw new ApplicationError("RATE_LIMITED", 429);
- if (!response.ok) throw new ApplicationError("AUTH_UNAVAILABLE", 503);
- const user = await response.json().catch(() => null);
- if (!user || typeof user.id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(user.id)) {
-  throw new ApplicationError("INVALID_AUTH_RESPONSE", 502);
- }
- return callRpc<T>("flexexa_applications_admin", { p_action: action, p_secret: secret, p_actor: user.id, p_data: data });
+ return callRpc<T>(action, data, token);
 }
 
 export function reportApplicationFailure(action: string, error: unknown) {

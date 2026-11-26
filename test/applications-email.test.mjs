@@ -7,7 +7,7 @@ const {sendPendingEmails,rpc,adminRpc,networkHash}=await import('../src/domains/
 hooks.deregister();
 
 function setup(t,statuses){
- for(const [name,value] of Object.entries({FLEXEXA_SUPABASE_URL:'https://db.example.test',FLEXEXA_SUPABASE_KEY:'fixture',FLEXEXA_APPLICATIONS_SERVICE_KEY:'sb_secret_fixture',FLEXEXA_WAITLIST_SECRET:'fixture',RESEND_API_KEY:'fixture'})){
+ for(const [name,value] of Object.entries({FLEXEXA_SUPABASE_URL:'https://db.example.test',FLEXEXA_SUPABASE_KEY:'fixture',FLEXEXA_WAITLIST_SECRET:'fixture',RESEND_API_KEY:'fixture'})){
   const previous=process.env[name];process.env[name]=value;
   t.after(()=>{if(previous===undefined)delete process.env[name];else process.env[name]=previous;});
  }
@@ -19,8 +19,8 @@ function setup(t,statuses){
    return Response.json(status===200?{id:'provider-job-'+claimed}:{},{status});
   }
   const input=JSON.parse(body);
-  if(input.p_action==='claim_email')return Response.json(claimed<statuses.length?{id:String(++claimed),claim_token:'claim-'+claimed,payload:{}}:null);
-  assert.equal(input.p_action,'finish_email');outcomes.push(input.p_data.outcome);
+  if(input.action==='claim_email')return Response.json(claimed<statuses.length?{id:String(++claimed),claim_token:'claim-'+claimed,payload:{}}:null);
+  assert.equal(input.action,'finish_email');outcomes.push(input.data.outcome);
   return Response.json({});
  });
  return outcomes;
@@ -37,38 +37,33 @@ test('retryable email failure stops the current batch rather than retrying in a 
  assert.equal(await sendPendingEmails(2),0);
  assert.deepEqual(outcomes,['retry']);
 });
-test('public operations and admin database calls use the service identity while Auth validates the user token', async t => {
+test('application requests use the scoped gateway and only admin calls forward a user token', async t => {
  setup(t, []);
- const actor = 'fab8710c-bfbb-4b9d-93db-5d8fe07aa66e';
  const userToken = 'header.payload.signature';
  const seen = [];
  t.mock.method(globalThis, 'fetch', async (url, options) => {
   seen.push({ url, ...options });
-  return Response.json(url.endsWith('/auth/v1/user') ? { id: actor } : { ok: true });
+  return Response.json({ ok: true });
  });
  await rpc('stats');
  await adminRpc('admin_list', userToken, { page: 1 });
- assert.deepEqual(seen.map(x => new URL(x.url).pathname), [
-  '/rest/v1/rpc/flexexa_applications', '/auth/v1/user', '/rest/v1/rpc/flexexa_applications_admin',
- ]);
- assert.equal(seen[0].headers.apikey, 'sb_secret_fixture');
+ assert.ok(seen.every(call => new URL(call.url).pathname === '/functions/v1/flexexa-applications'));
+ assert.ok(seen.every(call => call.headers.apikey === 'fixture'));
+ assert.equal(seen[0].headers.Authorization, undefined);
  assert.equal(seen[1].headers.Authorization, 'Bearer ' + userToken);
- assert.equal(seen[2].headers.apikey, 'sb_secret_fixture');
- assert.equal(seen[2].headers.Authorization, undefined);
- assert.deepEqual(JSON.parse(seen[2].body), {
-  p_action: 'admin_list', p_secret: 'fixture', p_actor: actor, p_data: { page: 1 },
- });
+ assert.deepEqual(JSON.parse(seen[1].body), { action: 'admin_list', secret: 'fixture', data: { page: 1 } });
 });
 
-test('rejected Auth token never reaches the admin RPC and rate limits retain their status', async t => {
+test('local input rejects malformed tokens and the gateway preserves authentication and rate outcomes', async t => {
  setup(t, []);
  let hits = 0;
- t.mock.method(globalThis, 'fetch', async url => {
+ t.mock.method(globalThis, 'fetch', async (_url, options) => {
   hits++;
-  return Response.json({}, { status: url.endsWith('/auth/v1/user') ? 401 : 429 });
+  return Response.json({}, { status: options.headers.Authorization ? 401 : 429 });
  });
+ await assert.rejects(adminRpc('admin_list', 'bad token'), { code: 'UNAUTHENTICATED', status: 401 });
+ assert.equal(hits, 0);
  await assert.rejects(adminRpc('admin_list', 'header.payload.signature'), { code: 'UNAUTHENTICATED', status: 401 });
- assert.equal(hits, 1);
  await assert.rejects(rpc('stats'), { code: 'RATE_LIMITED', status: 429 });
 });
 
