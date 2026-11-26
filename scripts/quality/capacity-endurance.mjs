@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile, statfs } from 'node:fs/promises';
 import { profile } from './capacity-profile.mjs';
+import { capacityLoadSchedule, enduranceSegments } from './capacity-load-schedule.mjs';
 
 const mebibyte = 1_048_576;
 const minimumFreeMiB = 512;
@@ -28,8 +29,9 @@ export function projectEnduranceStorage(sample, availableBytes, budget) {
     && budget.walMiB > 0 && budget.temporaryMiB > 0 && budget.otherRelationsMiB > 0,
   'Supply positive WAL, temporary-file and other-relation allowances plus an explicit parallel-build allowance');
   const allowances = Object.fromEntries(budgetFields.map(key => [key, budget[key]]));
-  const { enduranceSeconds, normal, enduranceStorageCalibration: calibration } = profile.load;
-  const projectedRows = enduranceSeconds * normal.telemetryEventsPerSecond + history.observations - telemetry.committed;
+  const { enduranceSeconds, enduranceStorageCalibration: calibration } = profile.load;
+  const scheduled = capacityLoadSchedule(enduranceSegments(enduranceSeconds), 'telemetryEventsPerSecond');
+  const projectedRows = scheduled.planned + history.observations - telemetry.committed;
   const bytesPerRow = Math.max(relationBytes / history.observations, calibration.telemetryRelationBytes / calibration.observations);
   const projectedRelationMiB = Math.ceil(bytesPerRow * projectedRows / mebibyte);
   const availableMiB = Math.floor(availableBytes / mebibyte);

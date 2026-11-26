@@ -145,14 +145,25 @@ const routes = {
 };
 
 export function httpSamplesMeetThresholds(samples) {
-  return samples.every(sample => sample.routeSamples?.every(route =>
-    route.accessChecksPassed ?? route.withinProposedThresholds) ?? sample.withinProposedThresholds);
+  const passes = routes => routes.every(route => route.accessChecksPassed ?? route.withinProposedThresholds);
+  return samples.every(sample => sample.routeSamples
+    ? passes(sample.routeSamples) && Object.values(sample.routeSamplesByPhase ?? {}).every(passes)
+    : sample.withinProposedThresholds);
 }
 
-export async function measureMixedReads(request, fixtures, rate, duration, { bounded = false, signal, timeline } = {}) {
+export async function measureMixedReads(request, fixtures, rate, duration,
+  { bounded = false, signal, timeline, schedule, started = performance.now() } = {}) {
   const selectedRoutes = fixtures.roamingCosts ? { ...routes, ...roamingRoutes } : routes;
   const routeCycle = Object.keys(selectedRoutes).flatMap(key => Array(selectedRoutes[key].weight).fill(key));
   const measurements = new Map();
+  const measurementsByPhase = new Map();
+  const getSample = (map, key, spec) => {
+    if (!map.has(key)) map.set(key, { attempts: 0, dropped: 0, statuses: {}, errorCodes: {}, actorRoles: {},
+      expectedOutcomes: 0, wrongPayload: 0, unauthorizedSuccess: 0,
+      timings: spec.denied ? null : capacityTimings(bounded), bytes: 0,
+      matchedAccounts: Object.hasOwn(roamingRoutes, key) ? new Set() : null });
+    return map.get(key);
+  };
   const pending = new Set();
   let maxInFlight = 0;
   let partnerReads = 0;
@@ -161,59 +172,69 @@ export async function measureMixedReads(request, fixtures, rate, duration, { bou
     ? [...fixtures.roamingBillers, ...fixtures.loadActors.filter(actor => actor.role === 'billing')] : [];
   const billingFor = iteration => billingActors[iteration % billingActors.length];
   const nextPartner = () => fixtures.privateCustomers[partnerReads++ % fixtures.privateCustomers.length];
-  const admission = capacityAdmission();
-  const started = performance.now();
-  for (let index = 0; index < rate * duration; index += 1) {
+  const admission = capacityAdmission(pendingLoadLimit, schedule?.windows);
+  const planned = schedule?.planned ?? rate * duration;
+  const eventIterator = schedule?.events();
+  for (let index = 0; index < planned; index += 1) {
     if (signal?.aborted) break;
-    const scheduled = started + index * 1_000 / rate;
+    const event = eventIterator?.next().value;
+    const offsetMs = event?.offsetMs ?? index * 1_000 / rate;
+    const scheduled = started + offsetMs;
     const wait = scheduled - performance.now();
     if (wait > 0) await delay(wait);
     if (signal?.aborted) break;
     const yielded = admission.shouldYield(pending.size, wait > 0);
     if (yielded) await yieldLoop();
     if (signal?.aborted) break;
+    if (schedule && performance.now() >= started + duration * 1_000) break;
     const launchLag = performance.now() - scheduled;
-    const window = admission.record(index * 1_000 / rate, launchLag, pending.size, yielded);
+    const window = admission.record(offsetMs, launchLag, pending.size, yielded, event?.phase);
     timeline?.arrival(launchLag, pending.size);
     const key = routeCycle[index % routeCycle.length];
     const spec = selectedRoutes[key];
-    if (!measurements.has(key)) measurements.set(key, { attempts: 0, dropped: 0, statuses: {}, errorCodes: {}, actorRoles: {},
-      expectedOutcomes: 0, wrongPayload: 0, unauthorizedSuccess: 0,
-      timings: spec.denied ? null : capacityTimings(bounded), bytes: 0,
-      matchedAccounts: Object.hasOwn(roamingRoutes, key) ? new Set() : null });
-    const sample = measurements.get(key);
-    sample.attempts += 1;
-    scheduledRequests += 1;
+    const sample = getSample(measurements, key, spec);
+    const samples = [sample];
+    if (event) {
+      if (!measurementsByPhase.has(event.phase)) measurementsByPhase.set(event.phase, new Map());
+      samples.push(getSample(measurementsByPhase.get(event.phase), key, spec));
+    }
     const actor = fixtures.loadActors[index % fixtures.loadActors.length];
-    const testCase = spec.build({ actor, fixtures, index, iteration: sample.attempts - 1, nextPartner, billingFor,
+    const testCase = spec.build({ actor, fixtures, index, iteration: sample.attempts, nextPartner, billingFor,
       cycleLength: routeCycle.length });
     const caller = testCase.actor ?? actor;
-    sample.actorRoles[caller.role] = (sample.actorRoles[caller.role] ?? 0) + 1;
-    if (pending.size >= pendingLoadLimit) {
-      sample.dropped += 1;
-      continue;
+    const dropped = pending.size >= pendingLoadLimit;
+    for (const target of samples) {
+      target.attempts += 1;
+      target.actorRoles[caller.role] = (target.actorRoles[caller.role] ?? 0) + 1;
+      if (dropped) target.dropped += 1;
     }
+    scheduledRequests += 1;
+    if (dropped) continue;
     const operation = request(caller, testCase.resource, testCase.options).then(result => {
       const code = String(result.status);
-      sample.statuses[code] = (sample.statuses[code] ?? 0) + 1;
-      if (result.status >= 400) {
-        const error = result.body?.error;
-        const label = typeof error === 'string' && /^[A-Z0-9_]{1,80}$/.test(error) ? error : 'INVALID_ERROR_RESPONSE';
-        sample.errorCodes[label] = (sample.errorCodes[label] ?? 0) + 1;
-      }
-      if (spec.denied) {
-        if (result.status === spec.denied[0] && result.body?.error === spec.denied[1]) sample.expectedOutcomes += 1;
-        if (result.status >= 200 && result.status < 300) sample.unauthorizedSuccess += 1;
-      } else if (result.status === 200) {
-        sample.timings.add(performance.now() - scheduled);
-        sample.bytes += result.bytes;
-        if (testCase.valid(result.body)) {
-          sample.expectedOutcomes += 1;
-          sample.matchedAccounts?.add(caller.tenant.id);
+      const error = result.body?.error;
+      const elapsed = performance.now() - scheduled;
+      const expected = spec.denied
+        ? result.status === spec.denied[0] && error === spec.denied[1]
+        : result.status === 200 && testCase.valid(result.body);
+      for (const target of samples) {
+        target.statuses[code] = (target.statuses[code] ?? 0) + 1;
+        if (result.status >= 400) {
+          const label = typeof error === 'string' && /^[A-Z0-9_]{1,80}$/.test(error) ? error : 'INVALID_ERROR_RESPONSE';
+          target.errorCodes[label] = (target.errorCodes[label] ?? 0) + 1;
         }
-        else sample.wrongPayload += 1;
+        if (expected) target.expectedOutcomes += 1;
+        if (spec.denied && result.status >= 200 && result.status < 300) target.unauthorizedSuccess += 1;
+        if (!spec.denied && result.status === 200) {
+          target.timings.add(elapsed);
+          target.bytes += result.bytes;
+          if (expected) target.matchedAccounts?.add(caller.tenant.id);
+          else target.wrongPayload += 1;
+        }
       }
-    }).catch(() => { sample.statuses.error = (sample.statuses.error ?? 0) + 1; })
+    }).catch(() => {
+      for (const target of samples) target.statuses.error = (target.statuses.error ?? 0) + 1;
+    })
       .finally(() => {
         timeline?.finish(key, performance.now() - scheduled);
         window.finished += 1;
@@ -223,7 +244,7 @@ export async function measureMixedReads(request, fixtures, rate, duration, { bou
     maxInFlight = Math.max(maxInFlight, pending.size);
   }
   await Promise.all(pending);
-  const routeSamples = [...measurements].map(([key, sample]) => {
+  const summarizeRoutes = source => [...source].map(([key, sample]) => {
     const { route, denied } = selectedRoutes[key];
     const { timings, matchedAccounts, ...counts } = sample;
     const p95Ms = timings?.percentile(0.95);
@@ -238,7 +259,10 @@ export async function measureMixedReads(request, fixtures, rate, duration, { bou
           && unexpectedErrorRatio <= profile.thresholds.criticalReadUnexpectedErrorRatioMax,
       }) };
   });
-  return { offeredRequestsPerSecond: rate, scheduledSeconds: duration, requests: scheduledRequests, maxInFlight, ...admission.summary(),
-    ...(bounded ? { plannedRequests: rate * duration, latencyMethod: 'bounded_hdr_3_significant_figures' } : {}),
-    observedSeconds: Number(((performance.now() - started) / 1_000).toFixed(3)), routeSamples };
+  return { ...(!schedule ? { offeredRequestsPerSecond: rate } : {}),
+    scheduledSeconds: duration, requests: scheduledRequests, maxInFlight, ...admission.summary(),
+    ...(bounded ? { plannedRequests: planned, latencyMethod: 'bounded_hdr_3_significant_figures' } : {}),
+    ...(schedule ? { routeSamplesByPhase: Object.fromEntries([...measurementsByPhase].map(([phase, routes]) =>
+      [phase, summarizeRoutes(routes)])) } : {}),
+    observedSeconds: Number(((performance.now() - started) / 1_000).toFixed(3)), routeSamples: summarizeRoutes(measurements) };
 }

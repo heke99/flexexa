@@ -62,13 +62,12 @@ function reconciledAllocation(result, site) {
 }
 
 export async function measureEndurancePlans({ request, fixtures, vehicles, db, runFleetPlanJob, solve,
-  durationSeconds, intervalSeconds, signal }) {
+  durationSeconds, intervalSeconds, signal, started = performance.now() }) {
   const companies = planningSites(vehicles, fixtures);
   const admission = capacityTimings(true), worker = capacityTimings(true);
   const precedingJobs = new Map();
   const plannedIntervals = Math.ceil(durationSeconds / intervalSeconds);
   const intervalMs = intervalSeconds * 1_000;
-  const started = performance.now();
   let submitted = 0, completed = 0, missedIntervals = 0, superseded = 0;
   let reconciledVehiclePlans = 0, reconciledEnergyWh = 0, failedStage = null;
 

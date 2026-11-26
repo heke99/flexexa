@@ -15,6 +15,7 @@ import { measureEndurancePlans } from './capacity-endurance-plans.mjs';
 import { capacityHttpProbe } from './capacity-http-profile.mjs';
 import { capacityPeakTimeline } from './capacity-peak-timeline.mjs';
 import { capacityIdentity } from './capacity-identity.mjs';
+import { capacityLoadSchedule, enduranceSegments } from './capacity-load-schedule.mjs';
 import { grantMixedPartnerScope, httpSamplesMeetThresholds, measureMixedReads, seedMixedRoutes } from './capacity-mixed-routes.mjs';
 import { profile, vehicleRows } from './capacity-profile.mjs';
 import { seedRoamingCosts } from './capacity-roaming-routes.mjs';
@@ -42,6 +43,8 @@ const { values } = parseArgs({ options: {
   'split-pools': { type: 'boolean' },
   'api-pool-connections': { type: 'string' },
   'endurance-seconds': { type: 'string' },
+  'endurance-peak-start-seconds': { type: 'string' },
+  'endurance-peak-seconds': { type: 'string' },
   'endurance-plan-interval-seconds': { type: 'string' },
   'fixture-token-seconds': { type: 'string' },
   'scratch-dir': { type: 'string' },
@@ -80,8 +83,11 @@ const enduranceSeconds = Number(values['endurance-seconds']);
 const endurancePlanInterval = values['endurance-plan-interval-seconds'] === undefined
   ? null : Number(values['endurance-plan-interval-seconds']);
 const tokenLifetime = Number(values['fixture-token-seconds'] ?? '3600');
-assert.ok(endurance || (values['endurance-seconds'] === undefined && values['fixture-token-seconds'] === undefined),
-  '--endurance-seconds and --fixture-token-seconds require --phase endurance');
+const peakPlacement = values['endurance-peak-start-seconds'];
+const peakDuration = values['endurance-peak-seconds'];
+assert.ok(endurance || (values['endurance-seconds'] === undefined && values['fixture-token-seconds'] === undefined
+    && peakPlacement === undefined && peakDuration === undefined),
+  'Endurance duration, peak and fixture token options require --phase endurance');
 assert.ok(endurancePlanInterval === null || (endurance && Number.isInteger(endurancePlanInterval)
   && endurancePlanInterval >= 3 && endurancePlanInterval <= enduranceSeconds),
   '--endurance-plan-interval-seconds requires --phase endurance and an integer from 3 to the duration of the phase');
@@ -92,6 +98,12 @@ if (endurance) {
     && enduranceSeconds <= profile.load.enduranceSeconds, 'Invalid explicit endurance duration');
   assert.ok(Number.isInteger(tokenLifetime) && tokenLifetime >= 5 && tokenLifetime <= 3_600, 'Invalid fixture token lifetime');
 }
+assert.ok((peakPlacement === undefined || peakPlacement.trim()) && (peakDuration === undefined || peakDuration.trim()),
+  'Explicit peak start and duration must not be empty');
+const enduranceLoad = endurance ? enduranceSegments(enduranceSeconds,
+  peakPlacement === undefined ? undefined : Number(peakPlacement),
+  peakDuration === undefined ? undefined : Number(peakDuration)) : null;
+const mixedEndurance = enduranceLoad?.some(segment => segment.phase === 'peak');
 const scratchDir = resolve(values['scratch-dir'] ?? tmpdir());
 const storageSample = values['storage-sample'], storageBudget = values['storage-budget'];
 assert.ok((!storageSample && !storageBudget) || (endurance && storageSample && storageBudget),
@@ -273,7 +285,7 @@ async function seed(pool, fixture, issueCredential) {
     await pool.query('INSERT INTO charging_subscription.driver_grants VALUES($1,$2,$3)', [tenant.id, driver.principal, id]);
   }
   const loadActors = [];
-  const requestedPerMinute = endurance ? normalRate * Math.min(60, enduranceSeconds)
+  const requestedPerMinute = endurance ? (mixedEndurance ? peakRate : normalRate) * Math.min(60, enduranceSeconds)
     : normalRate * Math.min(60, seconds) + peakRate * Math.min(60, peakSeconds);
   const totalActors = Math.ceil(requestedPerMinute / 90) + 12;
   for (let index = 0; index < totalActors; index += 1) {
@@ -620,18 +632,24 @@ async function scenario(cluster, name) {
     let reconciliation;
     if (endurance) {
       const guard = await enduranceStorageGuard(scratchDir, { observeAfterAbort: true });
-      enduranceEvidence = { startingFreeMiB, ...(storagePlan ? { storagePlan } : {}) };
-      const options = { bounded: true, signal: guard.signal };
+      enduranceEvidence = { startingFreeMiB, ...(storagePlan ? { storagePlan } : {}),
+        segments: enduranceLoad.map(segment => ({ ...segment,
+          apiRequestsPerSecond: profile.load[segment.phase].apiRequestsPerSecond,
+          telemetryEventsPerSecond: profile.load[segment.phase].telemetryEventsPerSecond,
+        })) };
+      const httpSchedule = mixedEndurance ? capacityLoadSchedule(enduranceLoad, 'apiRequestsPerSecond') : undefined;
+      const telemetrySchedule = mixedEndurance ? capacityLoadSchedule(enduranceLoad, 'telemetryEventsPerSecond') : undefined;
+      const options = { bounded: true, signal: guard.signal, started: performance.now(), startedAt: Date.now() };
       try {
         let result;
         probe?.start();
         try {
           result = await Promise.allSettled([
-            read(normalRate, enduranceSeconds, options),
-            telemetry.measure('normal', enduranceSeconds, options),
+            read(normalRate, enduranceSeconds, { ...options, schedule: httpSchedule }),
+            telemetry.measure('normal', enduranceSeconds, { ...options, schedule: telemetrySchedule }),
             ...(endurancePlanInterval === null ? [] : [measureEndurancePlans({
               request, fixtures, vehicles, db, runFleetPlanJob, solve: problem => solveFleet(problem, { python: values.python }),
-              durationSeconds: enduranceSeconds, intervalSeconds: endurancePlanInterval, signal: guard.signal,
+              durationSeconds: enduranceSeconds, intervalSeconds: endurancePlanInterval, ...options,
             })]),
           ]);
         } finally {

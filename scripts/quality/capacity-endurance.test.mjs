@@ -9,6 +9,7 @@ import { capacityIdentity } from './capacity-identity.mjs';
 import { httpSamplesMeetThresholds, measureMixedReads } from './capacity-mixed-routes.mjs';
 import { capacityTimings } from './capacity-timings.mjs';
 import { capacityAdmission } from './capacity-admission.mjs';
+import { capacityLoadSchedule, enduranceSegments } from './capacity-load-schedule.mjs';
 
 const unpack = token => JSON.parse(Buffer.from(token.split('.')[1], 'base64url'));
 
@@ -78,14 +79,15 @@ test('24-hour preflight rejects the previously insufficient volume and short sam
   const budget = { walMiB: 512, temporaryMiB: 128, otherRelationsMiB: 256, parallelBuildMiB: 0, sampleStartingFreeMiB: 7_200 };
   const mib = 1_048_576;
   const forecast = projectEnduranceStorage(sample, 8_257 * mib, budget);
-  assert.equal(forecast.projectedRows, 19_872_003);
-  assert.equal(forecast.projectedRelationMiB, 7_714);
+  assert.equal(forecast.projectedRows, 20_094_003);
+  assert.equal(forecast.projectedRelationMiB, 7_800);
   assert.equal(forecast.nonTelemetryMiB, 1_245);
-  assert.equal(forecast.minimumRequiredMiB, 9_471);
-  assert.equal(forecast.shortfallMiB, 1_214);
+  assert.equal(forecast.minimumRequiredMiB, 9_557);
+  assert.equal(forecast.shortfallMiB, 1_300);
   assert.equal(forecast.fitsStorageBudget, false);
-  assert.equal(projectEnduranceStorage(sample, 9_471 * mib, budget).fitsStorageBudget, true);
-  const withBuild = projectEnduranceStorage(sample, 9_471 * mib, { ...budget, parallelBuildMiB: 512 });
+  assert.equal(projectEnduranceStorage(sample, 9_471 * mib, budget).fitsStorageBudget, false);
+  assert.equal(projectEnduranceStorage(sample, 9_557 * mib, budget).fitsStorageBudget, true);
+  const withBuild = projectEnduranceStorage(sample, 9_557 * mib, { ...budget, parallelBuildMiB: 512 });
   assert.equal(withBuild.nonTelemetryMiB, 1_757);
   assert.equal(withBuild.fitsStorageBudget, false);
   assert.throws(() => projectEnduranceStorage({ ...sample, phase: 'peak' }, 10_000 * mib, budget), /native endurance report/);
@@ -100,7 +102,7 @@ test('storage-stopped evidence calibrates storage and preserves all recorded los
   const budget = { walMiB: 512, temporaryMiB: 128, otherRelationsMiB: 256, parallelBuildMiB: 256, sampleStartingFreeMiB: 8_257 };
   const forecast = projectEnduranceStorage(sample, 8_257 * 1_048_576, budget);
   assert.equal(forecast.sampleStoppedForStorage, true);
-  assert.equal(forecast.minimumRequiredMiB, 9_727);
+  assert.equal(forecast.minimumRequiredMiB, 9_813);
   assert.equal(sample.telemetry.samples[0].dropped, 73);
   sample.telemetry.samples[0].dropped = 72;
   assert.throws(() => projectEnduranceStorage(sample, 8_257 * 1_048_576, budget), /account for scheduled observations/);
@@ -177,6 +179,8 @@ test('a read threshold or required denial failure rejects a completed capacity s
   assert.equal(httpSamplesMeetThresholds([exceeded]), false);
   assert.equal(httpSamplesMeetThresholds([{ routeSamples: [exceeded, denied] }]), false);
   assert.equal(httpSamplesMeetThresholds([{ routeSamples: [passed, unexpectedDenial] }]), false);
+  assert.equal(httpSamplesMeetThresholds([{ routeSamples: [passed],
+    routeSamplesByPhase: { normal: [passed], peak: [exceeded] } }]), false);
 });
 
 
@@ -202,4 +206,52 @@ test('load admission yields once in an overdue full queue and accounts for any r
       { minute: 2, scheduled: 1, admitted: 0, finished: 0, dropped: 1, capacityYields: 1, admittedAfterYield: 0,
         maxAdmissionLagMs: 850 },
     ] });
+});
+
+test('the contractual peak replaces normal traffic on one fixed endurance clock', () => {
+  const full = enduranceSegments(86_400);
+  assert.deepEqual(full, [
+    { phase: 'normal', startSeconds: 0, durationSeconds: 43_200 },
+    { phase: 'peak', startSeconds: 43_200, durationSeconds: 600 },
+    { phase: 'normal', startSeconds: 43_800, durationSeconds: 42_600 },
+  ]);
+  assert.equal(capacityLoadSchedule(full, 'apiRequestsPerSecond').planned, 8_760_000);
+  assert.equal(capacityLoadSchedule(full, 'telemetryEventsPerSecond').planned, 20_094_000);
+  assert.throws(() => enduranceSegments(86_400, 1, 600), /profile peak/);
+  assert.throws(() => enduranceSegments(5, 4, 2), /within the phase/);
+
+  const short = capacityLoadSchedule(enduranceSegments(63, 59, 2), 'apiRequestsPerSecond');
+  assert.deepEqual(short.windows, [
+    { minute: 1, phase: 'normal', planned: 5_900 },
+    { minute: 1, phase: 'peak', planned: 300 },
+    { minute: 2, phase: 'peak', planned: 300 },
+    { minute: 2, phase: 'normal', planned: 200 },
+  ]);
+  assert.deepEqual(capacityLoadSchedule(enduranceSegments(5, 1, 2), 'telemetryEventsPerSecond').windows, [
+    { minute: 1, phase: 'normal', planned: 690 },
+    { minute: 1, phase: 'peak', planned: 1_200 },
+  ]);
+  const offsets = [...short.events()];
+  assert.equal(offsets.length, 6_700);
+  assert.equal(offsets[5_899].offsetMs, 58_990);
+  assert.deepEqual(offsets[5_900], { phase: 'peak', offsetMs: 59_000 });
+  assert.deepEqual(offsets[6_500], { phase: 'normal', offsetMs: 61_000 });
+  assert.equal(offsets.at(-1).offsetMs, 62_990);
+});
+
+test('mixed admission keeps absolute minutes, phase drops, and unreached work after the deadline', () => {
+  const schedule = capacityLoadSchedule(enduranceSegments(5, 1, 2), 'apiRequestsPerSecond');
+  const admission = capacityAdmission(1, schedule.windows);
+  const original = admission.record(10, 0, 0, false, 'normal');
+  admission.record(1_000, 0, 1, false, 'peak');
+  original.finished += 1;
+  admission.record(3_000, 0, 1, false, 'normal');
+  const result = admission.summary();
+  assert.deepEqual(result.droppedByScheduledMinute, { 1: 2 });
+  assert.deepEqual(result.admissionByPhase, {
+    normal: { planned: 300, scheduled: 2, admitted: 1, finished: 1, dropped: 1, unreached: 298 },
+    peak: { planned: 600, scheduled: 1, admitted: 0, finished: 0, dropped: 1, unreached: 599 },
+  });
+  assert.deepEqual(result.admissionByScheduledMinute.map(({ minute, phase }) => [minute, phase]),
+    [[1, 'normal'], [1, 'peak']]);
 });

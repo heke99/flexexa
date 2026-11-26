@@ -346,6 +346,14 @@ node scripts/quality/capacity-http.mjs \
   --telemetry --metered-observations --mixed-routes --roaming-cost-routes --split-pools
 ```
 
+#### Normal- och topplast inom samma dygn
+
+Dygnsprofilen ersätter normal trafik med 600 sekunders topplast från sekund 43 200. Normaltrafikens 100 HTTP-anrop och 230 telemetriobservationer per sekund växlar till 300 respektive 600 och tillbaka på samma klocka. Det ger 8 760 000 schemalagda HTTP-anrop och 20 094 000 schemalagda telemetriobservationer inom 86 400 sekunder. Planjobb, HTTP och telemetri använder gemensam starttid. Lastverktyget låter tidigare antagna operationer slutföras efter det schemalagda slutet. Händelser som ännu inte nått köbeslut vid slutet räknas som `unreached`.
+
+`endurance.segments` redovisar de tre tidsfönstren och deras rater. `admissionByScheduledMinute` anger absolut minut och lastfas medan `admissionByPhase` summerar planerat, schemalagt, köat, avslutat, tappat och ej nått köbeslut. `droppedByScheduledMinute` summerar hela minuten även när den innehåller båda faserna. HTTP-läsgränsen gäller både samlad trafik och respektive fas i `routeSamplesByPhase`. För ett kort uthållighetsprov kan `--endurance-peak-start-seconds` och `--endurance-peak-seconds` anges tillsammans. Tidigare korta normalprov kan fortsätta köras utan dem.
+
+Tillsammans med de tre telemetriförkontrollerna prognostiserar samma kalibrering 20 094 003 historikrader, 7 800 MiB för telemetritabell och index samt minst 9 557 MiB för hela testvolymen. Stoppreserven och övriga budgetposter är oförändrade. Operatörswebhooks, ekonomijobb, rapportexport och workeromstart ingår fortsatt i separata verifieringssteg.
+
 En körd förkontroll med 7 516 MiB ledigt gav kod 2. Testverktyget rapporterade samma prognos och avbröt före start av PostgreSQL. Två separata fyrasekundersprov med nativ PostgreSQL och 12 000 fordon per fördelning gav vardera 400 väntade HTTP-utfall och 920 sparade observationer. PostgreSQL:s storleksmått lästes tillbaka och båda testdatabaserna städades.
 
 Fullt omprov och produktionslik acceptans för driftsatta klienter, fysisk leverantörstrafik, ekonomijobb och webhookåterspelning återstår.
