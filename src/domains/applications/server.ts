@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
 export function settings(){const url=process.env.FLEXEXA_SUPABASE_URL;const key=process.env.FLEXEXA_SUPABASE_KEY;const secret=process.env.FLEXEXA_WAITLIST_SECRET;if(!url||!key||!secret)throw Error("APPLICATIONS_NOT_CONFIGURED");return {url,key,secret};}
 type ServerAction = "stats" | "submit" | "claim_email" | "finish_email" | "cleanup";
-type AdminAction = "owner_login" | "admin_list";
+type AdminAction = "owner_login" | "admin_list" | "platform_inventory";
 
 export class ApplicationError extends Error {
  readonly code: string;

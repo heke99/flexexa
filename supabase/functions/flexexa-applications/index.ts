@@ -1,5 +1,5 @@
 const serverActions = new Set(["stats", "submit", "claim_email", "finish_email", "cleanup"]);
-const adminActions = new Set(["owner_login", "admin_list"]);
+const adminActions = new Set(["owner_login", "admin_list", "platform_inventory"]);
 const tokenPattern = /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/;
 const actorPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const noStore = { "Cache-Control": "no-store" };
@@ -13,6 +13,25 @@ function rateLimited(upstream: Response) {
  const headers = new Headers(noStore);
  if (retry !== null && /^\d{1,5}$/.test(retry) && Number(retry) <= 86400) headers.set("Retry-After", retry);
  return Response.json({ error: "RATE_LIMITED" }, { status: 429, headers });
+}
+
+// Only decode claims after Supabase Auth has accepted the identical bearer.
+function inventorySession(authorization: string, actor: string, authOrigin: string) {
+ try {
+  const payload = authorization.split(".")[1];
+  const claims = JSON.parse(atob(payload.replaceAll("-", "+").replaceAll("_", "/")));
+  const now = Math.floor(Date.now()/1000);
+  if (claims?.sub !== actor || claims.iss !== new URL(authOrigin).origin + "/auth/v1" ||
+   !(claims.aud === "authenticated" || (Array.isArray(claims.aud) && claims.aud.includes("authenticated"))) ||
+   claims.role !== "authenticated" || claims.aal !== "aal2" || claims.is_anonymous === true ||
+   Object.hasOwn(claims, "client_id") || (Array.isArray(claims.amr) && claims.amr.some(entry => entry?.method === "recovery")) ||
+   !Number.isInteger(claims.exp) || claims.exp <= now || !Number.isInteger(claims.iat) || claims.iat > now + 30 ||
+   (claims.nbf !== undefined && (!Number.isInteger(claims.nbf) || claims.nbf > now)) ||
+   typeof claims.session_id !== "string" || !actorPattern.test(claims.session_id)) return null;
+  return claims.session_id as string;
+ } catch {
+  return null;
+ }
 }
 
 export async function handleApplications(request: Request) {
@@ -39,7 +58,11 @@ export async function handleApplications(request: Request) {
 
  try {
   const admin = adminActions.has(input.action);
+  const inventory = input.action === "platform_inventory";
+  if (inventory && (Object.keys(input.data).length !== 1 ||
+   typeof input.data.correlation_id !== "string" || !actorPattern.test(input.data.correlation_id))) return error("INVALID_INPUT", 400);
   let actor: string | undefined;
+  let session: string | null = null;
   if (admin) {
    const authorization = request.headers.get("authorization");
    if (!authorization || authorization.length > 16391 || !tokenPattern.test(authorization)) {
@@ -57,12 +80,19 @@ export async function handleApplications(request: Request) {
     return error("INVALID_AUTH_RESPONSE", 502);
    }
    actor = user.id;
+   if (inventory) {
+    session = inventorySession(authorization, actor, url);
+    if (!session || user.is_anonymous === true) return error("ACCESS_DENIED", 403);
+   }
   }
 
-  const result = await fetch(url + "/rest/v1/rpc/" + (admin ? "flexexa_applications_admin" : "flexexa_applications"), {
+  const rpc = inventory ? "flexexa_platform_charging_inventory_for_actor" : admin ? "flexexa_applications_admin" : "flexexa_applications";
+  const result = await fetch(url + "/rest/v1/rpc/" + rpc, {
    method: "POST",
    headers: { apikey: service, Authorization: "Bearer " + service, "Content-Type": "application/json" },
-   body: JSON.stringify({ p_action: input.action, p_secret: input.secret, p_data: input.data, ...(admin && { p_actor: actor }) }),
+   body: JSON.stringify(inventory
+    ? { p_secret: input.secret, p_actor: actor, p_session: session, p_correlation: input.data.correlation_id }
+    : { p_action: input.action, p_secret: input.secret, p_data: input.data, ...(admin && { p_actor: actor }) }),
    redirect: "error", signal: AbortSignal.timeout(6000),
   });
   if (result.status === 429) return rateLimited(result);
