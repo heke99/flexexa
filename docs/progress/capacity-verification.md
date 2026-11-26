@@ -468,8 +468,30 @@ Omprovet på Flexexa `b57f6fa` och laddrepo `b574ee7` gav exitkod 0 på tolv fö
 
 Koncentrerad 600-sekunderstopp med samma revisioner och 12 000 fordon hos ett företag gav också exitkod 0. Alla 180 000 HTTP-anrop och 360 000 observationer stämdes av utan tapp eller felrader. Högsta läs-p95 var 20,8 ms på fordonssökningen, med p99 34,1 ms. Telemetri-p95 var 2,6 ms. Cgroupen ströp noll av 6 003 perioder. Minsta lediga utrymme var 822 MiB och det disponibla PostgreSQL-klustret städades. [Rårapport](../../../scratch/f01-quiet-full-peaks.lfb5eK/concentrated-600s/peak.jsonl)
 
+### F-01 · Skalad uthållighet med workeromstart och lagringsmätning
+
+Flexexa `86b3765` och laddrepo `b574ee7` körde 720 sekunder med 12 000 fordon hos ett företag. En femsekunderstopp låg mitt i normaltrafiken, med samma andel topptid som dygnsprofilen. 73 000 HTTP-anrop och 167 450 telemetriobservationer stämdes av utan tapp eller felrader. Alla tolv planjobb slutfördes, inklusive planjobbet som tappade worker-kvittensen efter commit. Högsta läs-p95 för normalfasen och toppen var 16,1 respektive 24,8 ms. Telemetri-p95 var 1,6 ms. Ingen CPU-strypning observerades under 719 hela provsekunder.
+
+Minsta fria utrymme var 1 059 MiB. Som mest observerades 176 MiB WAL. Telemetritabellen med index använde 58 499 072 byte för 167 453 historikrader inklusive tre förkontroller. Det är 349,35 byte per rad i denna körning. Prognosen behöll den historiskt uppmätta nivån på 407,00 byte för hela dygnets lagringsbudget och gav fortsatt 9 557 MiB. Den tillgängliga testvolymen underkändes i dygnsförkontrollen. [Rårapport](../../../scratch/f01-storage-calibration-720s.L0xuI0/peak.jsonl)
+
 ### F-08 · Avstämning av indexvarningar
 
 Skrivskyddade avläsningar av Supabase Advisor och `pg_constraint`/`pg_index` den 26 november kl. 16.17 UTC jämfördes per schema, tabell och främmande nyckel. Giltigt, färdigt och fullständigt B-träd med FK-kolumnerna först oavsett ordning gav 94 nycklar utan täckning. Advisor gav 89. Tio av katalogens nycklar har bara matchande partiella index och saknas i Advisors varningar. Fyra fullständiga index för `inbox_events`, `outbox_events`, `membership_roles` och `role_permissions` har FK-kolumnerna i motsatt ordning och flaggas av Advisor. Advisor omfattar även en nyckel i `private.flexexa_identity_provisioning_completions` utanför katalogurvalet. Differensen stäms av som `94 − 10 + 4 + 1 = 89`. Ingen schemaändring gjordes. [Advisors indexregel](https://supabase.com/docs/guides/database/database-linter?lint=0001_unindexed_foreign_keys)
 
 Bland de åtta tabellerna med flest observerade mutationer i katalogurvalet hade sandlådans `app_sessions` högst uppskattat radantal, 21. `fleet_plan_jobs` hade uppskattningsvis en rad och 1 874 165 sekventiella sökningar i samma kumulativa statistik. En uppföljning måste mäta frågeplanen för faktiska jobb- och föräldraoperationer vid representativ volym. Katalogräknaren anger varken vilken fråga som valde sekventiell sökning eller dess kostnad.
+
+#### Sessionslistning och återkallelse
+
+PostgreSQL 18.6 spelade upp 59 laddmigreringar och fylldes med 96 153 disponibla sessioner för 12 000 användaridentiteter. Listning och masståterkallelse kördes med effektiva rollen `charging_api` och aktiv RLS. Samtliga listvarianter returnerade samma 100 rader. Provet för främmande nyckel sökte sessionsreferenser för en befintlig användare utan sessioner. Varje tid är lokal SQL-p95. Skrivprovet infogade 1 000 nya sessioner per transaktion och återställde transaktionen efter mätning.
+
+| Kandidat | Lista | Återkallelse | FK-uppslag | Insättning | Nytt index |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tidigare frågor | 164,10 ms | 172,16 ms | 4,05 ms | 7,36 ms | 0 |
+| Avgränsad fråga | 8,89 ms | 7,74 ms | 3,30 ms | 7,36 ms | 0 |
+| Användare och utfärdare | 0,33 ms | 3,05 ms | 0,004 ms | 9,88 ms | 1,61 MiB |
+| Användare, utfärdare och tid | 0,36 ms | 2,63 ms | 0,03 ms | 15,41 ms | 8,77 MiB |
+| Endast användare | 0,34 ms | 2,44 ms | 0,02 ms | 10,54 ms | 0,98 MiB |
+
+Migration `065` väljer `(principal_id, issuer)`. Den kan avgränsa båda villkoren och täcker den främmande nyckeln. Den gav nästan samma lästid som det minsta indexet och hade lägst uppmätt insättningstid bland indexkandidaterna i provet. Samma ändring undviker att skriva om redan återkallade sessioner. Nativeprovet verifierar avgränsning till användare och utfärdare, exakt 100 listade rader, bevarad tidigare återkallelsetid och fortsatt åtkomst för den andra användaren. En skrivskyddad Supabase-kontroll bekräftade tvingande RLS och den främmande nyckeln i båda laddschemana. Det nya indexet saknades i båda. Kandidaten behöver avläsning av index, frågeplan och CloudWatch efter utrullning. [Mätdata](../../../scratch/f08-session-index.j5UGZ5/result-candidate-comparison.json) · [Provskript](../../../scratch/f08-session-index.j5UGZ5/benchmark.mjs)
+
+Det ordinarie migreringsskriptet verifierade också uppgraderingen från en journal med de 59 tidigare migrationerna och en redan skapad session. `065` lade till ett giltigt, färdigt index och en journalpost. Sessionen var oförändrad och `migrate --check` gav `ready=true` med tomma listor för väntande, okända och ändrade migrationer. [Körlogg](../../../scratch/flexexa-bridge-verification.EfHsgv/backend-targeted.log)

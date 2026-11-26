@@ -23,6 +23,7 @@ const failures = [];
 const submits = [];
 let container;
 let statsCalls = 0;
+const bridgeUser = "bridge-fixture";
 let bridge;
 
 const fixture = createServer(async (request, response) => {
@@ -124,9 +125,12 @@ try {
  fixture.listen(0, "127.0.0.1");
  await once(fixture, "listening");
  if (process.argv.includes("--bridge")) {
+  assert.equal(valkey("ACL", "SETUSER", bridgeUser, "on", ">" + password,
+   "~flexexa:{application-stats:fixture}:*", "-@all", "+eval", "+get", "+set", "+time"), "OK");
+  assert.match(valkey("--user", bridgeUser, "GET", "flexexa:{unrelated}:global"), /NOPERM/);
   setDefaultCACertificates([...getCACertificates("default"), readFileSync(certificate, "utf8")]);
   bridge = await statsAwsFixture(scratch, {namespace:"fixture",clientLimit:2,globalLimit:8}, () => ({
-   host:"localhost", port:valkeyPort, username:"default", password,
+   host:"localhost", port:valkeyPort, username:bridgeUser, password,
   }));
  }
  const bridgeEnv = bridge ? {...bridge.env, STATS_TEST_AWS_PORT:String(fixture.address().port)} : {};
@@ -186,6 +190,7 @@ try {
   assert.ok(before.assumeCount >= 1 && before.assumeCount < before.invokeCount);
   assert.equal(await getStats(origins[1], {"x-vercel-forwarded-for":"192.0.2.6"}), 429);
   assert.equal(bridge.counts().invokeCount, before.invokeCount + 1);
+  assert.equal(valkey("ACL", "SETUSER", bridgeUser, "resetkeys", "~flexexa:{application-stats:uncertain}:*"), "OK");
   bridge.dropNextResponse();
   const beforeLost = bridge.counts().invokeCount;
   const oldStatsCalls = statsCalls;
