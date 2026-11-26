@@ -199,3 +199,7 @@ Webbversion `bbb2397` kör på `dpl_Ey6esGt8HW9eCfukSsMJvFWDRjLg` på båda Flex
 ### Avsatt belopp vid återbetalning i ångerflödet
 
 Laddrevision `3c9defd` kräver att den valda betalningen har ett bekräftat belopp på just den fakturan som täcker den godkända återbetalningen. Om fakturan täcks av flera betalningar men den valda betalningen är för liten stoppas återbetalning och uppsägning före leverantörsanropen. Ett redan sparat återbetalnings-ID kan fortfarande läsas av. 135 riktade tester och fyra native PostgreSQL-prov passerade. Ångerworkern är avstängd i både sandbox och produktion enligt direkt Lambda-avläsning. Ingen betalningsflagga ändrades. [Stripe InvoicePayment](https://docs.stripe.com/api/invoice-payment/object)
+
+### Indatagräns vid admininloggning
+
+Webbversion `e449fc8` kör på `dpl_FP57kfu1bkvJyrHXt8RMn878AEXD` för båda produktionsdomänerna. Samtliga 94 källfiler matchade skyddad preview. Adminrutten läser högst 8 KiB JSON och validerar formen före Auth eller mejlanrop. Lokalt produktionsbygge och HTTP-prov verifierade giltiga äldre lösenord, token och ägarlänk, samt noll anrop till beroenden för avvisat underlag. Typkontroll, lint och 143 tester passerade på releasebasen. Integrationsgrenen passerade 160 tester. Produktionskontrollen gav 400 med `no-store` för felaktig JSON, 415 för fel format, 403 för främmande origin, 401 för adminlista utan session och 200 för statistik. Det positiva inloggningsprovet använde lokala testberoenden. [Regressionsprov](../../scripts/web/verify-admin-login-input.mjs)
