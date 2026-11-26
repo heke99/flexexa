@@ -38,3 +38,22 @@ AWS/OpenTofu äger Valkey och det privata nätet. För driftsättning behövs ve
 Lokal verifiering efter `pnpm build` med `node scripts/web/verify-application-stats-quota.mjs` kräver Docker och OpenSSL. Två produktionsprocesser använder samma disponibla Valkey med TLS. Statistik-RPC körs mot en loopback-fixture som räknar anrop. Provet kör inga värdskrivningar eller mejl.
 
 Värdavläsningen den 26 november visade en dev-VPC i Stockholm, ingen VPC-peering, ingen PrivateLink-tjänst och ingen Vercel-utfärdare i AWS IAM. Vercels nätverksfunktioner för teamet kunde inte fastställas med anslutningen. Direkt privat TLS kan provas genom Secure Compute när teamets åtkomst är bekräftad. En separat möjlig väg är att låta Vercels OIDC-identitet anropa exakt ett Lambda-alias via AWS:s regionala Invoke-API. Lambdan kör i privat nät, tar endast emot klientens HMAC och tillämpar båda gränserna mot Valkey. Det kräver ett nytt infrastrukturprov och en separat produktionsmiljö eftersom den befintliga OpenTofu-roten gäller dev. Prova tillåtet och nekat IAM-anrop, uppmätt latens och hur kvoten beter sig vid Valkey-failover innan någon driftaktivering. [Vercel Secure Compute](https://vercel.com/docs/networking/secure-compute) · [Vercel OIDC för AWS](https://vercel.com/docs/oidc/aws)
+
+### Signerad väg från Vercel till privat Valkey
+
+Den lokala Lambda-kandidaten väljs med `FLEXEXA_APPLICATION_STATS_QUOTA=true` och `FLEXEXA_APPLICATION_STATS_QUOTA_MODE=lambda`. Webbprocessen behöver Lambda-aliasets ARN i `FLEXEXA_APPLICATION_STATS_LAMBDA_ARN` och den OIDC-bundna anropsrollens ARN i `FLEXEXA_APPLICATION_STATS_LAMBDA_ROLE_ARN`. AWS SDK skickar ett synkront, signerat anrop till Stockholm med enbart klientens HMAC. Lambda äger kvotgränserna, använder samma Valkey-operation som direktläget och hämtar cacheåtkomst från sin exekveringsroll. Det finns ingen publik funktionsrutt. Ett uteblivet svar efter att kvoten förbrukats ger 503 och leder inte till ett nytt anrop.
+
+Det fristående OpenTofu-utkastet i `infra/opentofu/modules/application-stats-quota/` gäller endast det granskade utvecklingskontot, VPC:n och de två privata subnäten. Det har ingen koppling till den aktiva dev-staten. Vercel-rollen kräver exakt team-, projekt- och preview-anspråk och får anropa bara det versionsbundna aliaset `live`. Lambda har en egen säkerhetsgrupp till cacheporten, separat Valkey-användare med nyckelprefix och IAM-autentisering, samt en egen samtidighetsgräns. Kontrollera befintlig OIDC-provider i samma AWS-konto innan modulen kopplas in. En befintlig provider ska ha en ägare i OpenTofu. Inga långlivade AWS- eller Valkey-nycklar behövs för bryggan.
+
+Lokal byggning av Lambda-zippen från Flexexa-roten:
+
+```sh
+artifact_dir=$(mktemp -d)
+pnpm dlx esbuild@0.27.4 infra/aws/application-stats-quota/handler.mjs \
+  --bundle --platform=node --format=cjs --target=node24 --outfile="$artifact_dir/index.cjs"
+(cd "$artifact_dir" && zip -X bridge.zip index.cjs && unzip -t bridge.zip)
+```
+
+Kör `node scripts/web/verify-application-stats-quota.mjs --bridge` efter webbbygget. Provet kör en direktansluten process och en process med signerad Lambda-transport mot samma Valkey över validerad TLS. AWS STS och Invoke simuleras lokalt och kontrollen verifierar SigV4 och valt alias. En förlorad kvittens efter lagrad räknare ger 503, en kvarvarande räknare och exakt ett Invoke. Kör skriptet utan `--bridge` för två direktanslutna processer.
+
+Före preview krävs en separat granskad OpenTofu-plan, bekräftade Vercel OIDC-anspråk, positivt och negativt `Invoke DryRun` samt verifierad Valkey IAM-autentisering. Prova därefter samma gemensamma budget från alla avsedda Vercel-regioner och mät kallstart, timeout och belastning. Dev-modulen använder en ensam Valkey 8.1-nod. Produktion kräver separat godkänd nät- och statsisolering samt en verifierad failovermodell. Befintlig webbkonfiguration har kvoten avstängd tills den uttryckligen aktiveras. [Vercel OIDC](https://vercel.com/docs/oidc/aws) · [Lambda Invoke](https://docs.aws.amazon.com/lambda/latest/api/API_Invoke.html) · [ElastiCache IAM](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/auth-iam.html)
