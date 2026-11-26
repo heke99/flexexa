@@ -11,7 +11,8 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const backend = process.argv[2];
-if (!backend) throw new Error('Usage: node scripts/web/verify-platform-charging-inventory-native.mjs CHARGING_SUBSCRIPTION_CHECKOUT');
+if (!backend) throw new Error('Usage: node scripts/web/verify-platform-charging-inventory-native.mjs CHARGING_SUBSCRIPTION_CHECKOUT [--http|--browser]');
+const verifyBrowser = process.argv.includes('--browser');
 const requireBackend = createRequire(join(resolve(backend), 'package.json'));
 const { default: EmbeddedPostgres } = await import(requireBackend.resolve('embedded-postgres'));
 const { Pool } = requireBackend('pg');
@@ -148,11 +149,13 @@ try {
     has_function_privilege('authenticated','public.flexexa_charging_inventory(uuid)','EXECUTE') as company`);
   assert.deepEqual(acl, { direct_platform:false, old_platform:true, company:true });
   console.log('Verified local platform inventory: two tenants, live MFA/role, exact actor/receipt, audit rollback and unchanged legacy grants.');
-  if (process.argv.includes('--http')) {
+  if (process.argv.includes('--http') || verifyBrowser) {
     const signingKey = randomBytes(32);
     const serviceKey = randomUUID();
     const factor = randomUUID();
     const code = '648275';
+    const loginEmail = 'admin@inventory-fixture.test';
+    const loginPassword = randomUUID();
     let challengeId = randomUUID();
     let wrongSession = false;
     const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -175,6 +178,11 @@ try {
       const chunks = [];
       for await (const chunk of incoming) chunks.push(chunk);
       const body = Buffer.concat(chunks);
+      if (incoming.url === '/auth/v1/token?grant_type=password' && incoming.method === 'POST') {
+        const { email, password } = JSON.parse(body.toString('utf8'));
+        if (email !== loginEmail || password !== loginPassword) return json(401, {});
+        return json(200,{access_token:token('aal1').slice(7),expires_in:60});
+      }
       if (incoming.url === `/auth/v1/factors/${factor}/challenge` && signed) {
         challengeId = randomUUID();
         return json(200,{id:challengeId,expires_at:Math.floor(Date.now()/1000)+90});
@@ -188,8 +196,10 @@ try {
       if (incoming.url === '/rest/v1/rpc/flexexa_applications_admin' && incoming.headers.authorization === 'Bearer ' + serviceKey) {
         const {p_actor,p_action,p_secret} = JSON.parse(body.toString('utf8'));
         const {rows:[allowed]} = await admin.query("select exists(select from public.platform_memberships where user_id=$1 and status='active') as valid",[actor]);
-        return p_actor === actor && p_action === 'admin_list' && p_secret === secret && allowed.valid
-          ? json(200,{applications:[],next:null}) : json(403,{});
+        if (p_actor !== actor || p_secret !== secret || !allowed.valid) return json(403,{});
+        if (p_action === 'owner_login') return json(200,{ok:true});
+        if (p_action === 'admin_list') return json(200,{count:93,base:93,new:0,applications:[],next:null});
+        return json(400,{});
       }
       if (incoming.url === '/functions/v1/flexexa-applications') {
         const response = await handleApplications(new Request(origin + incoming.url, {
@@ -290,14 +300,89 @@ try {
       assert.equal((await byCookie(proofCookie)).status,401);
       assert.deepEqual(await counts(),{receipts:3,events:3});
       console.log('Verified production Next TOTP step-up, cookie isolation, session binding and revoked inventory access.');
+      if (verifyBrowser) {
+        const { chromium } = requireBackend('playwright');
+        const browser = await chromium.launch({
+          executablePath:process.env.CHROMIUM_EXECUTABLE || '/usr/bin/chromium',
+          handleSIGINT:false,handleSIGTERM:false,handleSIGHUP:false,
+          args:['--no-sandbox','--disable-dev-shm-usage'],
+        });
+        try {
+          const viewports = [{width:1440,height:1000},{width:390,height:844}];
+          for (const viewport of viewports) {
+            await admin.query("update public.platform_memberships set status='active' where id=$1",[member]);
+            await admin.query("update auth.sessions set aal='aal1' where id=$1",[session]);
+            const context = await browser.newContext({ viewport });
+            try {
+              const page = await context.newPage();
+              const pageErrors = [];
+              page.on('pageerror', error => pageErrors.push(error.message));
+              await page.goto(browserOrigin+'/admin');
+              await page.getByLabel('Mejladress').fill(loginEmail);
+              await page.getByLabel('Lösenord',{exact:true}).fill(loginPassword);
+              await page.getByRole('button',{name:'Logga in / skicka länk'}).click();
+              const show = page.getByRole('button',{name:'Visa laddinventering'});
+              const entry = page.getByRole('textbox',{name:'Kod från kodappen'});
+              const verify = page.getByRole('button',{name:'Verifiera kod'});
+              await show.waitFor();
+              const primaryCookie = (await context.cookies()).find(item=>item.name==='flexexa_admin');
+              assert.ok(primaryCookie?.httpOnly && primaryCookie.secure && primaryCookie.sameSite==='Strict');
+              assert.equal(primaryCookie.path,'/api/admin');
+              await show.click();
+              await entry.fill('000000');
+              await verify.click();
+              await page.getByText('Koden kunde inte verifieras. Försök igen.').waitFor();
+              await entry.fill(code);
+              await verify.click();
+              for (const company of response.companies) {
+                await page.getByRole('cell',{name:company.label,exact:true}).waitFor();
+              }
+              assert.equal(await page.locator('table tbody tr').count(),2);
+              const signedCookie = (await context.cookies()).find(item=>item.name==='flexexa_admin_inventory');
+              assert.ok(signedCookie?.httpOnly && signedCookie.secure && signedCookie.sameSite==='Strict');
+              assert.equal(signedCookie.path,'/api/admin');
+              await admin.query("update public.platform_memberships set status='suspended' where id=$1",[member]);
+              await show.click();
+              await page.getByText('Du saknar åtkomst till laddinventeringen.').waitFor();
+              assert.equal(await page.locator('table tbody tr').count(),0);
+              const logoutResponse = page.waitForResponse(result =>
+                result.url()===browserOrigin+'/api/admin/session' && result.request().method()==='DELETE');
+              await page.getByRole('button',{name:'Logga ut'}).click();
+              assert.equal((await logoutResponse).status(),200);
+              await page.getByRole('heading',{name:'Logga in.'}).waitFor();
+              assert.equal((await context.cookies()).some(item=>item.name.startsWith('flexexa_admin')),false);
+              assert.equal((await context.request.get(browserOrigin+'/api/admin/charging-inventory')).status(),401);
+              assert.deepEqual(pageErrors,[]);
+            } finally {
+              await context.close();
+            }
+          }
+          assert.deepEqual(await counts(),{receipts:5,events:5});
+          console.log('Verified desktop and mobile Chromium admin password login, inventory, wrong code, revoked role and logout.');
+        } finally {
+          await browser.close();
+        }
+      }
     } finally {
-      if (app.kill()) await once(app,'exit');
-      fixture.closeAllConnections();
-      await new Promise(done=>fixture.close(done));
+      try {
+        if (app.exitCode===null && app.signalCode===null) {
+          const exited = once(app,'exit');
+          app.kill();
+          await exited;
+        }
+      } finally {
+        await new Promise(done=>{
+          fixture.close(done);
+          fixture.closeAllConnections();
+        });
+      }
     }
   }
 } finally {
-  await admin.end();
-  if (started) await cluster.stop();
-  await rm(scratch, { recursive:true, force:true });
+  try {
+    await admin.end();
+  } finally {
+    if (started) await cluster.stop();
+    await rm(scratch, { recursive:true, force:true });
+  }
 }
