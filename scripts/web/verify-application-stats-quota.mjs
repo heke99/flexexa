@@ -2,12 +2,14 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createHmac } from "node:crypto";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { getCACertificates, setDefaultCACertificates } from "node:tls";
+import { statsAwsFixture } from "./support/application-stats-aws-fixture.mjs";
 
 const image = "valkey/valkey@sha256:9971099af41c36e887aabdfe22b80c0fe45df949163dfc9cb434febc57cfc3fc";
 const scratch = mkdtempSync(join(tmpdir(), "fx-stats-quota-"));
@@ -21,13 +23,15 @@ const failures = [];
 const submits = [];
 let container;
 let statsCalls = 0;
+let bridge;
 
 const fixture = createServer(async (request, response) => {
  try {
-  assert.equal(request.url, "/functions/v1/flexexa-applications");
-  assert.equal(request.method, "POST");
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
+  if (bridge && await bridge.serve(request, response, Buffer.concat(chunks))) return;
+  assert.equal(request.url, "/functions/v1/flexexa-applications");
+  assert.equal(request.method, "POST");
   const { action, data, secret: presentedSecret } = JSON.parse(Buffer.concat(chunks));
   assert.equal(presentedSecret, secret);
   if (action === "stats") {
@@ -119,7 +123,14 @@ try {
 
  fixture.listen(0, "127.0.0.1");
  await once(fixture, "listening");
- origins.push(...await Promise.all([startNext(), startNext()]));
+ if (process.argv.includes("--bridge")) {
+  setDefaultCACertificates([...getCACertificates("default"), readFileSync(certificate, "utf8")]);
+  bridge = await statsAwsFixture(scratch, {namespace:"fixture",clientLimit:2,globalLimit:8}, () => ({
+   host:"localhost", port:valkeyPort, username:"default", password,
+  }));
+ }
+ const bridgeEnv = bridge ? {...bridge.env, STATS_TEST_AWS_PORT:String(fixture.address().port)} : {};
+ origins.push(...await Promise.all([startNext(), startNext(bridgeEnv)]));
  assert.equal(new Set(children.map(child => child.pid)).size, 2);
 
  // Run contention away from the edge of a fixed server-side minute.
@@ -129,8 +140,9 @@ try {
   getStats(origins[index % 2], headerAt(index))));
  const accepted = statuses => statuses.filter(status => status === 200).length;
  const assertQuota = (statuses, expected) => {
+  if (failures.length) throw failures[0];
   assert.equal(accepted(statuses), expected);
-  assert.ok(statuses.every(status => status === 200 || status === 429), statuses.join(","));
+  assert.ok(statuses.every(status => status === 200 || status === 429), statuses.join(",") + (bridge ? " AWS fixture "+JSON.stringify(bridge.counts()) : ""));
  };
 
  assertQuota(await requests(12, () => ({ "x-vercel-forwarded-for": "192.0.2.1" })), 2);
@@ -169,6 +181,20 @@ try {
  assert.equal(await getStats(untrusted), 503);
  assert.equal(statsCalls, callsBeforeUntrusted);
 
+ if (bridge) {
+  const before = bridge.counts();
+  assert.ok(before.assumeCount >= 1 && before.assumeCount < before.invokeCount);
+  assert.equal(await getStats(origins[1], {"x-vercel-forwarded-for":"192.0.2.6"}), 429);
+  assert.equal(bridge.counts().invokeCount, before.invokeCount + 1);
+  bridge.dropNextResponse();
+  const beforeLost = bridge.counts().invokeCount;
+  const oldStatsCalls = statsCalls;
+  assert.equal(await getStats(origins[1], {"x-vercel-forwarded-for":"192.0.2.7"}), 503);
+  assert.equal(bridge.counts().invokeCount, beforeLost + 1, "ambiguous Lambda invoke was not replayed");
+  assert.equal(valkey("GET", "flexexa:{application-stats:uncertain}:global"), "1");
+  assert.equal(statsCalls, oldStatsCalls);
+ }
+
  const callsBeforeOutage = statsCalls;
  docker("stop", "--time", "0", container);
  assert.equal(await getStats(origins[0]), 503);
@@ -181,7 +207,7 @@ try {
  assert.equal(await getStats(disabled), 200);
  assert.equal(await getStats(misconfigured), 503);
  assert.equal(failures.length, 0);
- console.log(`Shared Valkey quota passed across two Next processes. 8/56 admitted, all 48 denials no-store with Retry-After, ${callsBeforeOutage} statistics RPC calls. POST, off, invalid config, untrusted TLS and outage passed.`);
+ console.log(`Shared Valkey quota passed across two Next processes (${bridge ? "direct + signed bridge" : "direct"}). 8/56 admitted, all 48 denials no-store with Retry-After, ${callsBeforeOutage} statistics RPC calls. POST, off, invalid config, untrusted TLS and outage passed.`);
 } finally {
  await Promise.all(children.map(async child => {
   if (child.exitCode !== null) return;
