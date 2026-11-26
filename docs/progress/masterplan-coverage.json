@@ -112,6 +112,56 @@
   ],
   "assessments": [
   {
+    "point_id": "S17-c4f09874ab758eba-1",
+    "status": "partial",
+    "evidence_ids": [
+      "local-audit-and-capacity-2026-11-26"
+    ],
+    "note": "Local PostgreSQL verifies audit.read for its tenant and denies other tenants. Hosted Auth and Data API acceptance remains open."
+  },
+  {
+    "point_id": "S17-aeac4a6fd78f8189-1",
+    "status": "partial",
+    "evidence_ids": [
+      "local-audit-and-capacity-2026-11-26"
+    ],
+    "note": "An explicit audit.read deny overrides an inherited allow in the tested tenant. Other actions and scope combinations remain to be assessed."
+  },
+  {
+    "point_id": "S71-b7aefc2325a37b1a-1",
+    "status": "partial",
+    "evidence_ids": [
+      "local-audit-and-capacity-2026-11-26",
+      "local-commerce-auth-2026-11-26"
+    ],
+    "note": "Native tests exercise RLS for audit reads and Commerce account access. Proposed controls elsewhere in the schema need their own evidence."
+  },
+  {
+    "point_id": "S02-918e18357d30b0ad-1",
+    "status": "partial",
+    "evidence_ids": [
+      "local-commerce-auth-2026-11-26"
+    ],
+    "note": "Commerce verifies issuer and principal boundaries with real local GoTrue sessions. A shared Kernel identity context across all domains remains open."
+  },
+  {
+    "point_id": "S78-d73e590d20a87da5-1",
+    "status": "partial",
+    "evidence_ids": [
+      "local-audit-and-capacity-2026-11-26",
+      "local-commerce-auth-2026-11-26"
+    ],
+    "note": "The same audit identity loses access on revoked membership and the Commerce account read matrix covers removed membership. The cache invalidation SLA for all gateways remains open."
+  },
+  {
+    "point_id": "S84-dc2a23fc6595f6e1-1",
+    "status": "partial",
+    "evidence_ids": [
+      "local-audit-and-capacity-2026-11-26"
+    ],
+    "note": "Local tests verify the load profile, admission, and storage guard. Prior 12,000-vehicle peaks are documented in capacity-verification.md. The full mixed 24-hour acceptance run remains open."
+  },
+  {
     "point_id": "S83-f252f19ef532e2fd-1",
     "status": "partial",
     "evidence_ids": [],
@@ -244,5 +294,54 @@
     "note": "PR #25 verifies immutable Swedish metadata and SQL/API defaults. Tax/market implementations and country expansion remain in their later locked phases; structure does not qualify live market behavior."
   }
 ],
-  "evidence": []
+  "evidence": [
+    {
+      "id": "local-audit-and-capacity-2026-11-26",
+      "source_sha256": "5b1f7abdbff8c291082f9b48be5a1713ac910098898dc654115a13c82b7d687e",
+      "implementation_sha256": "7aef81d99319f1af6164092b4e3f899ed26809a2d82b43ad6814745d049ece00",
+      "checked_at": "2026-11-26T20:31:25Z",
+      "reviewed_by": "Codex local run and scope review",
+      "checks": [
+        {
+          "kind": "local",
+          "head_sha": "35ac02ca7d19643348de7b0ef601693b6c0f9efe",
+          "conclusion": "success",
+          "command": "FLEXEXA_CHARGING_CHECKOUT=/workspace/charging-subscription node --test scripts/quality/audit-events-rls-native.test.mjs scripts/quality/capacity-endurance.test.mjs scripts/quality/capacity-profile.test.mjs",
+          "reference": "docs/progress/evidence/2026-11-26-v1-audit-and-capacity.txt",
+          "sha256": "e97f275da3494256f94ae8de365008dc2e04829e1a00297e2b59332838447949"
+        }
+      ],
+      "covers": [
+        "S17-c4f09874ab758eba-1",
+        "S17-aeac4a6fd78f8189-1",
+        "S71-b7aefc2325a37b1a-1",
+        "S78-d73e590d20a87da5-1",
+        "S84-dc2a23fc6595f6e1-1"
+      ],
+      "note": "Flexexa audit policy matrix and capacity harness checks. The artifact records the sibling charging checkout used by embedded PostgreSQL."
+    },
+    {
+      "id": "local-commerce-auth-2026-11-26",
+      "source_sha256": "5b1f7abdbff8c291082f9b48be5a1713ac910098898dc654115a13c82b7d687e",
+      "implementation_sha256": "7aef81d99319f1af6164092b4e3f899ed26809a2d82b43ad6814745d049ece00",
+      "checked_at": "2026-11-26T20:31:25Z",
+      "reviewed_by": "Codex local run and scope review",
+      "checks": [
+        {
+          "kind": "local",
+          "head_sha": "86622d8120e6c0bbbed257a746a07d9020a7868f",
+          "conclusion": "success",
+          "command": "FLEXEXA_GOTRUE_BINARY=/tmp/flexexa-f12-gotrue.jdNZTQ/auth node --test test/supabase-revoke-all-native.test.mjs test/accounts-rls-native.test.mjs",
+          "reference": "docs/progress/evidence/2026-11-26-v1-commerce-auth.txt",
+          "sha256": "6e86e68e9f0f169f6f4fce2e1965034bddf59241b804eca6e0b0a340f1a317af"
+        }
+      ],
+      "covers": [
+        "S71-b7aefc2325a37b1a-1",
+        "S02-918e18357d30b0ad-1",
+        "S78-d73e590d20a87da5-1"
+      ],
+      "note": "Charging-subscription local GoTrue and account RLS tests. The head identifies the sibling code. The evidence-level implementation digest identifies the Flexexa checkout."
+    }
+  ]
 }

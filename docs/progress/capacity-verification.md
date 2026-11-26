@@ -502,6 +502,10 @@ Supabase journalförde indexet i sandbox som `20261126173017` och i produktion s
 
 En ny Advisor-avläsning gav 87 oindexerade främmande nycklar, varav 41 i vardera laddschemat. Tidigare Advisor-underlag omfattade 89. Katalogdelen för sessionsindexet är verifierad i båda miljöerna. Den inloggade releaseacceptansen för Commerce återstår. [Advisors FK-regel](https://supabase.com/docs/guides/database/database-linter?lint=0001_unindexed_foreign_keys)
 
+#### Orderuppslag för abonnemang
+
+PostgreSQL 18.6 med 12 000 syntetiska abonnemang på `86622d8` jämförde befintligt index `(account_id, order_id)` med ett extra B-träd på `order_id`. Fyra körningar med 17 mätningar vardera gav p95 0,188–0,282 ms respektive 0,050–0,120 ms för ångeranmälans låsfråga och 0,536–0,565 ms respektive 0,117–0,121 ms för workerns faktiska riskuppdatering. Indexet upptog 760 KiB och ökade antalet buffertberöringar och mängden WAL vid 1 000 insättningar. Ägaranropet gav HTTP 200, en främmande tenant nekades och FK-skyddet stoppade radering av den länkade föräldraraden. Värdinventeringen hade noll abonnemang i produktion och tre i sandbox. Den uppmätta absoluta vinsten och den nuvarande trafiken ger inget underlag för en migration. [Körkommando och bevis](../../../scratch/f08-subscriptions.ZvaJtx/README.md) · [Frågeplaner och rådata](../../../scratch/f08-subscriptions.ZvaJtx/result.json)
+
 ### F-10 · Index utan registrerad läsning
 
 Den 26 november matchades alla 89 aktuella Advisor-poster för oanvända index mot PostgreSQL 17.6 via `pg_index`, `pg_constraint` och `pg_stat_all_indexes`. Två index upprätthåller exklusionsvillkor. `asset_connections_tenant_id_provider_account_id_external_a_excl` och `consent_no_active_overlap` har noll läsningar i statistiken och skyddar fortfarande överlappningsregler vid skrivning. De övriga 87 upptog tillsammans 920 KiB. Det största indexet i gruppen upptog 16 KiB. I de fem granskade verksamhetsschemana fanns inga exakta indexdubbletter där minst en hade noll läsningar. Jämförelsen omfattade nycklar, ordning, operatorklass, villkor, uttryck och indexegenskaper.

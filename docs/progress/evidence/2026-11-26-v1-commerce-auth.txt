@@ -1,0 +1,24 @@
+Charging revision: 86622d8120e6c0bbbed257a746a07d9020a7868f
+Node version: v24.19.0
+
+Command
+FLEXEXA_GOTRUE_BINARY=/tmp/flexexa-f12-gotrue.jdNZTQ/auth node --test test/supabase-revoke-all-native.test.mjs test/accounts-rls-native.test.mjs
+
+▶ F-06 accounts policy consolidation preserves both role and account boundaries
+  ✔ canonical migrations (385.017146ms)
+  ℹ {"schema":"charging_subscription","apiSelectPolicies":[2,1],"beforeMs":[0.05,0.071],"afterMs":[0.058,0.099],"unchangedPlan":true,"samplesPerState":20}
+  ✔ sandbox policy sources (234.004004ms)
+  ℹ {"schema":"charging_subscription_sandbox","apiSelectPolicies":[2,1],"beforeMs":[0.046,0.079],"afterMs":[0.071,0.076],"unchangedPlan":true,"samplesPerState":20}
+✔ F-06 accounts policy consolidation preserves both role and account boundaries (1294.0676ms)
+✔ GoTrue global logout commits Commerce revocation for two actual provider sessions (2238.309599ms)
+ℹ Commerce revoke-all returned 200; two app sessions revoked, two provider sessions removed, both access and refresh tokens denied
+ℹ Fresh password login opened the same account and its session history
+ℹ Verified zero Auth user/session/refresh rows and zero Commerce fixture rows
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2486.4113
