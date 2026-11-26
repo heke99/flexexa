@@ -106,6 +106,7 @@ const signingKey = randomBytes(32);
 let fixture;
 let heldOrderReply;
 let heldSessionReply;
+const accountsWithoutSessions = new Set();
 let loseAccountCreationReply = false;
 let privateOrderState = 'pending';
 let startURL;
@@ -254,7 +255,9 @@ try {
         const session = { id, status: accountId === personal.id ? 'uncertain' : 'completed',
           created_at: '2026-11-21T10:00:00Z', updated_at: '2026-11-21T11:00:00Z',
           provider_session_id: 'never-show-fixture-provider-session' };
-        if (!sessionId && url.search === '?limit=10') return reply(200, { items: [session], nextCursor: null });
+        if (!sessionId && url.search === '?limit=10') {
+          return reply(200, { items: accountsWithoutSessions.has(accountId) ? [] : [session], nextCursor: null });
+        }
         if (sessionId !== id || url.search) return reply(404, { error: 'NOT_FOUND' });
         if (id === personalSession && heldSessionReply) await heldSessionReply;
         return reply(200, session);
@@ -659,6 +662,26 @@ try {
   await pending(async () => /Senaste laddningar/.test(await text()) && (await text()).includes(companySession));
   await assertNoStorage();
   verified.push('account-scoped recent charging and details, keyboard access and stale cross-account replies discarded');
+
+  try {
+    accountsWithoutSessions.add(company.id);
+    await clickButton('Uppdatera laddningar', true);
+    await pending(async () => (await text()).includes('Det finns inga laddningar att visa på kontot.'));
+    assert.doesNotMatch(await text(), new RegExp(`${personalSession}|${companySession}`));
+    accountsWithoutSessions.delete(company.id);
+    await clickButton('Uppdatera laddningar', true);
+    await pending(async () => (await text()).includes(companySession));
+    const beforeSessionRoleRevoked = accountReadCount();
+    accounts.first = [personal];
+    await clickButton('Uppdatera laddningar', true);
+    await pending(async () => (await text()).includes('Kontolistan har hämtats på nytt.') && !(await text()).includes(company.name));
+    assert.equal(accountReadCount(), beforeSessionRoleRevoked + 1);
+    assert.doesNotMatch(await text(), new RegExp(`Senaste laddningar|Laddningsdetaljer|${personalSession}|${companySession}`));
+  } finally {
+    accountsWithoutSessions.delete(company.id);
+    accounts.first = membershipsBeforeDenial;
+  }
+  verified.push('mobile charging history empty state and immediate clearing after Commerce denies a removed membership');
   await clickButton('Logga ut');
   await pending(async () => /Logga in/.test(await text()) && !(await text()).includes(personal.name));
   await assertNoStorage();
