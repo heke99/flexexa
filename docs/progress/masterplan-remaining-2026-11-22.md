@@ -10,7 +10,7 @@ Målet är minst 80 procent fullt verifierade krav. Uppföljningen visar novembe
 | --- | --- | --- |
 | Reviderad byggordning R42–R58 | 17 av 17 acceptansfall har avgränsad lokal evidens | 17 av 17 har minst en öppen acceptansgrind. Inget fall har full acceptans i den miljö och omfattning som planen anger. |
 | Masterplan 1 november | Kod- och testunderlag för 16 produktkrav, FX-001–016, och 11 leveransfaser, A–K, finns i [produktmatrisen](november-product-baseline.md). Webbens rotflytt är verifierad. | Backend, worker och klienter behöver fortsatt samordning med kravet på ett projekt och en gemensam PWA. Matrisen anger återstående kod och acceptansprov för varje rad. |
-| Långsiktig V1 | Registrets integritet passerade för 3 701 punkter, 88 avsnitt och 14 faser. | 3 679 punkter är obedömda, 21 delvisa och 1 blockerad. Registret har 0 slutverifierade punkter. |
+| Långsiktig V1 | Registrets integritet passerade för 3 701 punkter, 88 avsnitt och 14 faser. | Senaste kontrollen 26 november gav 3 666 obedömda och 35 delvis bedömda punkter. Registret har 0 slutverifierade punkter. |
 | De 93 auditfynden | Auditbranchens stängningslista har 71 införda med öppen slutstatus, 21 delvisa och 1 lokalt verifierat. | Stäm av fynden mot integrationsgrenen och dess körbevis. Lokal verifikation av enstaka fynd har egna referenser i verifieringsjournalen. |
 
 De fyra källorna räknar olika saker. Siffrorna beskriver kravtäckning och acceptans. En kalenderuppskattning kräver tillgänglighet för testmiljöer, avtal och pilotutrustning. [Reviderad byggordning](../FLEXEXA_REVISED_BUILD_ORDER_2026-11-22.md) · [Masterplan 1 november](../FLEXEXA_MASTERPLAN_2026-11-01.md) · [V1-registret](masterplan-coverage.json) · [Auditbaslinje](revised-baseline.md)

@@ -17,6 +17,10 @@ Internt arbete, lokala prov och avgränsad utrullning fortsätter med simulatore
 
 Fyndtabellernas nivåer kommer från granskningsrapporten. Bedömningen anger vad som har verifierats och i vilken miljö. Acceptansen anger nästa prov eller beviset som redan stänger fyndet. Aktivt bygg- och verifieringsarbete kan starta parallellt i alla fyra delar. Samordna kundresor som går genom ansökan och betalning innan del 4:s samlade releaseprov.
 
+### Hur mycket återstår?
+
+Alla fyra delar har genomfört arbete och öppna slutprov. Av de 17 särskilda acceptansfallen R42–R58 har alla 17 delbevis och alla har minst ett öppet slutprov. Granskningens 44 fynd ligger fördelade på delarna som 21, 15, 2 och 6. De räknas som arbete i respektive del. Någon verifierad sammanlagd färdigprocent finns ännu inte. [Acceptansmatris R42–R58](progress/masterplan-remaining-2026-11-22.md)
+
 ### Prioritet bland de sex kritiska fynden
 
 | Fynd | Gäller nu | Nästa åtgärd |
