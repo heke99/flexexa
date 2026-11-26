@@ -38,6 +38,7 @@ const { values } = parseArgs({ options: {
   'mixed-routes': { type: 'boolean' },
   'roaming-cost-routes': { type: 'boolean' },
   'split-pools': { type: 'boolean' },
+  'api-pool-connections': { type: 'string' },
   'endurance-seconds': { type: 'string' },
   'endurance-plan-interval-seconds': { type: 'string' },
   'fixture-token-seconds': { type: 'string' },
@@ -51,6 +52,12 @@ assert.ok(!values['metered-observations'] || values.telemetry, '--metered-observ
 assert.ok(!values['mixed-routes'] || !values['legacy-list'], '--mixed-routes requires paginated routes');
 assert.ok(!values['roaming-cost-routes'] || values['mixed-routes'], '--roaming-cost-routes requires --mixed-routes');
 assert.ok(!values['split-pools'] || values.telemetry, '--split-pools requires --telemetry');
+const splitPoolConnections = 10;
+const apiPoolConnections = Number(values['api-pool-connections'] ?? '6');
+assert.ok(values['api-pool-connections'] === undefined || values['split-pools'],
+  '--api-pool-connections requires --split-pools');
+assert.ok(Number.isInteger(apiPoolConnections) && apiPoolConnections > 0 && apiPoolConnections < splitPoolConnections,
+  '--api-pool-connections must be an integer from 1 to 9');
 assert.ok(values.scenario === undefined || ['distributed', 'concentrated'].includes(values.scenario),
   '--scenario must be distributed or concentrated');
 assert.ok(['all', 'normal', 'peak', 'reconnect', 'endurance'].includes(values.phase),
@@ -172,9 +179,9 @@ async function freshCluster() {
         const pool = postgresPool(connection);
         let telemetryPool;
         if (values['split-pools']) {
-          pool.options.max = 6;
+          pool.options.max = apiPoolConnections;
           telemetryPool = postgresPool(connection);
-          telemetryPool.options.max = 4;
+          telemetryPool.options.max = splitPoolConnections - apiPoolConnections;
         }
         return { pool, telemetryPool };
       },

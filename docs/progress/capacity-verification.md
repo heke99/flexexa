@@ -365,3 +365,20 @@ På `c544bab` användes PostgreSQL 18.6, 57 migrationer, separata pooler på 6 A
 | Ett företag med instrumentering | 8 s | 2 400 av 2 400 | 4 800 av 4 800 | 364,8 ms | 96,8 ms |
 
 Alla tre lokala scheman slutfördes utan tapp eller paus vid kötaket. Det första koncentrerade provet gav kod 2 eftersom lästidsgränsen överskreds trots att alla anrop gav väntade svar. Längsta tid till HTTP-köbeslut var 62,4 ms och antalet pågående HTTP-anrop nådde 237. I det instrumenterade provet tog anskaffning av en API-anslutning 102,0 ms p95. Partnerruttens väntan på anslutning tog 101,0 ms p95 medan dess fordonsfråga tog 1,22 ms p95. Det visar väntan före databasfrågan i just det provet. De olika provtiderna och den delade lokala miljön begränsar jämförelsen. Samtliga tillfälliga databaser togs bort. Nytt tiominutersprov med jämförbara villkor och full dygnslast återstår.
+
+### F-01 · Två lokala poolindelningar med tio anslutningar
+
+`--split-pools` använder fortsatt sex API- och fyra telemetrianslutningar som standard. `--api-pool-connections` fördelar den lokala budgeten på tio anslutningar mellan poolerna. Flaggan gäller lastverktyget. Båda poolerna måste få minst en anslutning.
+
+Fyra separata PostgreSQL 18.6-kluster på laddrevision `c544bab` körde samma instrumenterade 15-sekunderstopp med 12 000 fordon hos ett företag. Ordningen 6+4, 7+3, 7+3, 6+4 gav två prov per konfiguration. Varje prov gav 4 500 av 4 500 väntade HTTP-utfall och 9 000 av 9 000 beständiga observationer. Tapp, felaktiga telemetrirader och kvarvarande testdatabaser var noll.
+
+| Körning | API + telemetri | Högsta HTTP-p95 | Väntan på API-pool p95 | Väntan på telemetripool p95 | Telemetri-p95 | Läsgräns |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| A1 | 6 + 4 | 89,7 ms | 10,48 ms | 0,02 ms | 5,0 ms | Godkänd |
+| B1 | 7 + 3 | 644,6 ms | 204,29 ms | 173,16 ms | 186,5 ms | Underkänd |
+| B2 | 7 + 3 | 84,0 ms | 9,77 ms | 3,11 ms | 8,6 ms | Godkänd |
+| A2 | 6 + 4 | 55,0 ms | 1,59 ms | 0,01 ms | 4,1 ms | Godkänd |
+
+I B1 svarade partnerrutten med 644,6 ms p95. Väntan på anslutning inom partnerrutten hade 211,63 ms p95 och fordonsfrågan 1,58 ms p95. Variationen mellan B1 och B2 begränsar slutsatsen om orsak. Resultaten ger stöd för att behålla 6+4 i lastverktyget före längre jämförbara prov.
+
+Fordonssökningens SQL-rundturer låg på 46,09–60,24 ms p95 i samtliga prov. De 465 sökfrågorna per prov tog sammanlagt 16,18–19,29 sekunder i överlappande frågetid. Sökningen utvärderar `upper(regexp_replace(plate, …))` och fordonsreferensen under kontofiltret. Ett avgränsat nästa prov kan jämföra en lagrad version av samma registreringsnormalisering med dagens uttryck, med bevarad referenssökning, tenantgräns och sidmarkör.
