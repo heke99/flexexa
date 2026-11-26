@@ -95,7 +95,7 @@
     {"id": 87, "status": "partial", "note": "Not fully verified."}
   ],
   "phases": [
-    {"id": 0, "status": "partial", "note": "All 21 foundation entries reviewed individually. Isolated verification is recorded; AWS apply/hosted operations and remaining workflows prevent Phase 0 completion."},
+    {"id": 0, "status": "partial", "note": "All 21 foundation entries reviewed individually. The 52-resource AWS dev foundation was applied and core resources were read back again on 2026-11-26. Current local drift verification, hosted operations and remaining workflows are open."},
     {"id": 1, "status": "planned", "note": "Not delivered or approved."},
     {"id": 2, "status": "planned", "note": "Not delivered or approved."},
     {"id": 3, "status": "planned", "note": "Not delivered or approved."},
@@ -189,13 +189,13 @@
     "point_id": "S83-f39b03756f1afed1-1",
     "status": "partial",
     "evidence_ids": [],
-    "note": "Authoritative foundation code and bootstrap/state/OIDC exist. Reviewed 52-resource plan was not applied; no fresh post-apply zero-drift proof."
+    "note": "The reviewed 52-resource dev foundation was applied and stayed unchanged in the 2026-11-05 charging release plan. A fresh local OpenTofu drift check still needs a scoped AWS identity."
   },
   {
     "point_id": "S83-c5a293fcedc0b7f7-1",
-    "status": "blocked",
+    "status": "partial",
     "evidence_ids": [],
-    "note": "2026-09-10T15:35:47Z readback: account 938095765653, eu-north-1 has no ECS clusters and no flexexa-dev-vpc. Approved main-only workflow_dispatch start is not exposed by the current connector. Do not bypass its trust boundary."
+    "note": "2026-11-26 AWS API readback confirmed flexexa-dev-vpc, four subnets over two zones, the active flexexa-dev ECS cluster with three services, seven ECR repositories, seven log groups and protected storage and state. See docs/progress/phase0-dev-readback-reconciliation.md. Fresh local state/plan reconciliation remains open."
   },
   {
     "point_id": "S83-b8339fb143dad685-1",

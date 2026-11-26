@@ -60,6 +60,12 @@ Laddrevision `3e5b827` visar per fordon planens föreslagna energi och förändr
 
 Den integrerade revisionen gav 427 godkända ordinarie backendtester. Det villkorade kraschprovet kördes separat i ett nytt PostgreSQL 18.6-kluster och passerade. Trots att worker och simulator stoppades efter beständig effekt stämdes exakt ett utskick och 1 000 Wh av. Meterprovets tre fall passerade också på integrationsgrenen. [Kraschprov](../../../charging-subscription/test/energy-command-crash.test.mjs) · [Meterprov](../../../charging-subscription/test/energy-kwh-goal.test.mjs)
 
+### Avstämning vid byte av simulatoradapter
+
+I laddrevision `0cc2c13` kräver avstämning av ett mätarbundet kommando att nästa mätavläsning kommer från kommandots ursprungliga mätarperiod. En tom kvittensjournal eller en äldre kvittens tillsammans med en annan mätarperiod lämnar kommandot osäkert och uppdaterar inte mätvärdet. När den ursprungliga adaptern återkom stämdes kommandot av utan ett nytt utskick. PostgreSQL 18.6 verifierade ren databas, uppgradering 063→064 och krasch efter beständig effekt. Ett framtida skifte mellan oberoende leverantörer med en gemensam mätarperiod behöver dessutom beständig identifiering av den kvittensjournal som äger kommandot. [Regressionstest](../../../charging-subscription/test/energy-pilot-site.test.mjs) · [Körlogg](../../../scratch/flexexa-metered-adapter-reconciliation-native.log)
+
+Den integrerade revisionen passerade 427 ordinarie backendtester med de låsta solverbiblioteken. Det villkorade kraschprovet kördes separat. Sandbox- och produktionsarkiven verifierades med SHA-256, miljömarkörer och filgränser. Källan från båda arkiven körde en riktig solverplan som UID 1000 i en befintlig härdad lokal container med matchande låsta Python- och Node-beroenden. Det fulla lokala Dockerbygget stoppades först av PyPI-åtkomst och sedan av signaturkontrollen för Ubuntus paketmetadata. En ny skannad image behöver byggas och ändringen testas på respektive driftsatt bas före publicering. Aktuell readiness gav 200 i båda miljöerna.
+
 ## Fysisk körning på vald styrväg
 
 Enode är senarelagt. Pilotens kWh-flöde kan börja med en avtalad laddbox, till exempel via en direkt adapter eller en laddplattform med OCPP där utrustning och avtal medger det. Kontrollera varje kapabilitet mot den aktuella kombinationen av leverantör, plats och utrustning. [Leverantörsbeslut](../DECISIONS.md#beslut-2026-11-22--leverantörsval-för-laddpiloten)
