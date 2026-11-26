@@ -13,6 +13,7 @@ import { parseArgs } from 'node:util';
 import { enduranceStorageGuard, readEnduranceStoragePlan } from './capacity-endurance.mjs';
 import { measureEndurancePlans } from './capacity-endurance-plans.mjs';
 import { capacityHttpProbe } from './capacity-http-profile.mjs';
+import { capacityPeakTimeline } from './capacity-peak-timeline.mjs';
 import { capacityIdentity } from './capacity-identity.mjs';
 import { grantMixedPartnerScope, httpSamplesMeetThresholds, measureMixedReads, seedMixedRoutes } from './capacity-mixed-routes.mjs';
 import { profile, vehicleRows } from './capacity-profile.mjs';
@@ -33,6 +34,7 @@ const { values } = parseArgs({ options: {
   'skip-reconnect': { type: 'boolean' },
   scenario: { type: 'string' },
   'profile-http': { type: 'boolean' },
+  'profile-timeline': { type: 'boolean' },
   phase: { type: 'string', default: 'all' },
   'peak-seconds': { type: 'string' },
   'mixed-routes': { type: 'boolean' },
@@ -52,6 +54,9 @@ assert.ok(!values['metered-observations'] || values.telemetry, '--metered-observ
 assert.ok(!values['mixed-routes'] || !values['legacy-list'], '--mixed-routes requires paginated routes');
 assert.ok(!values['roaming-cost-routes'] || values['mixed-routes'], '--roaming-cost-routes requires --mixed-routes');
 assert.ok(!values['split-pools'] || values.telemetry, '--split-pools requires --telemetry');
+assert.ok(!values['profile-timeline'] || (values['profile-http'] && values.phase === 'peak'
+  && values['split-pools'] && values['mixed-routes']),
+  '--profile-timeline requires --profile-http --phase peak --split-pools --mixed-routes');
 const splitPoolConnections = 10;
 const apiPoolConnections = Number(values['api-pool-connections'] ?? '6');
 assert.ok(values['api-pool-connections'] === undefined || values['split-pools'],
@@ -183,7 +188,16 @@ async function freshCluster() {
           telemetryPool = postgresPool(connection);
           telemetryPool.options.max = splitPoolConnections - apiPoolConnections;
         }
-        return { pool, telemetryPool };
+        const monitor = values['profile-timeline'] ? postgresPool(connection) : undefined;
+        if (monitor) {
+          pool.options.application_name = 'capacity-api';
+          telemetryPool.options.application_name = 'capacity-telemetry';
+          monitor.options.application_name = 'capacity-diagnostic';
+          monitor.options.max = 1;
+          monitor.options.query_timeout = 800;
+          monitor.options.statement_timeout = 750;
+        }
+        return { pool, telemetryPool, monitor };
       },
       async close() {
         try { await cluster.stop(); } finally { await rm(directory, { recursive: true, force: true }); }
@@ -512,8 +526,8 @@ async function verifyPlanning(request, fixtures, db, vehicles) {
 }
 
 async function scenario(cluster, name) {
-  const { pool, telemetryPool } = await cluster.database(`capacity_${name}`);
-  const pools = telemetryPool ? [pool, telemetryPool] : [pool];
+  const { pool, telemetryPool, monitor } = await cluster.database(`capacity_${name}`);
+  const pools = [pool, telemetryPool, monitor].filter(Boolean);
   const liveConnections = new Set();
   const poolErrors = [];
   for (const currentPool of pools) {
@@ -529,7 +543,8 @@ async function scenario(cluster, name) {
   try {
     const databaseVersion = (await pool.query('SHOW server_version')).rows[0].server_version;
     for (const migration of migrations) await pool.query(await readFile(join(checkout, 'database', migration), 'utf8'));
-    const probe = values['profile-http'] ? capacityHttpProbe(pool, telemetryPool) : null;
+    const timeline = monitor && capacityPeakTimeline(pool, telemetryPool, monitor);
+    const probe = values['profile-http'] ? capacityHttpProbe(pool, telemetryPool, timeline) : null;
     const db = new Database(probe?.pool ?? pool);
     const telemetryDb = telemetryPool ? new Database(probe?.telemetryPool ?? telemetryPool) : db;
     const service = new Service(db);
@@ -576,7 +591,8 @@ async function scenario(cluster, name) {
     }
     if (hasPhase('peak')) {
       const guard = await enduranceStorageGuard(scratchDir);
-      const options = { signal: guard.signal };
+      const options = { signal: guard.signal, timeline };
+      await timeline?.start();
       let peak;
       probe?.start();
       try {
@@ -586,6 +602,7 @@ async function scenario(cluster, name) {
         ]);
       } finally {
         profiles.peak = probe?.stop();
+        if (timeline) profiles.peak.timeline = await timeline.stop();
         peakEvidence = { storage: guard.stop() };
       }
       for (const result of peak) if (result.status === 'rejected') throw result.reason;

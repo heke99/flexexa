@@ -382,3 +382,25 @@ Fyra separata PostgreSQL 18.6-kluster på laddrevision `c544bab` körde samma in
 I B1 svarade partnerrutten med 644,6 ms p95. Väntan på anslutning inom partnerrutten hade 211,63 ms p95 och fordonsfrågan 1,58 ms p95. Variationen mellan B1 och B2 begränsar slutsatsen om orsak. Resultaten ger stöd för att behålla 6+4 i lastverktyget före längre jämförbara prov.
 
 Fordonssökningens SQL-rundturer låg på 46,09–60,24 ms p95 i samtliga prov. De 465 sökfrågorna per prov tog sammanlagt 16,18–19,29 sekunder i överlappande frågetid. Sökningen utvärderar `upper(regexp_replace(plate, …))` och fordonsreferensen under kontofiltret. Ett avgränsat nästa prov kan jämföra en lagrad version av samma registreringsnormalisering med dagens uttryck, med bevarad referenssökning, tenantgräns och sidmarkör.
+
+### F-01 · Sekunddiagnostik vid koncentrerad HTTP-topp
+
+`--profile-timeline` kompletterar `--profile-http` för blandad topp med separata pooler. Varje tidsfönster redovisar väntande anslutningar vid provögonblicket, väntetider och innehavstid för poolerna, HTTP-ankomster och avslut per rutt, fördröjning från schema, Node-processens CPU, händelseslinga och GC. När `cpu.stat` finns visas förändringar i Linux-cgroupens CPU-räknare. En separat lokal PostgreSQL-anslutning läser grupperade väntklasser i `pg_stat_activity` ungefär en gång per sekund. Den visar ett ögonblicksurval och kör utanför lastens 6+4 anslutningar. Inga SQL-parametrar eller användaruppgifter ingår i rapporten. HTTP-rader omfattar samtliga avslut, även förväntade nekanden. Tidsvärden knyts till tidsfönstret där operationen slutfördes.
+
+```bash
+node scripts/quality/capacity-http.mjs \
+  --charging /path/to/charging-subscription --python /path/to/python --scratch-dir /path/to/scratch \
+  --scenario concentrated --phase peak --peak-seconds 60 --telemetry --metered-observations \
+  --mixed-routes --roaming-cost-routes --split-pools --profile-http --profile-timeline
+```
+
+Laddrevision `a8705fd` och testverktygets bas `e6ed5f8` kördes med PostgreSQL 18.6, 58 migreringar och 12 000 fordon hos ett företag. Lasten erbjöd 300 HTTP-anrop och 600 simulatorobservationer per sekund. Begäran, resultat och beständig lagring stämde utan tapp i båda försöken.
+
+| Prov | Väntade HTTP-utfall | Beständiga observationer | Högsta HTTP-p95 | API-pool p95 | Telemetri-p95 | Exitkod |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 s | 900 av 900 | 1 800 av 1 800 | 591,6 ms partner | 214,73 ms | 68,9 ms | 2 |
+| 60 s | 18 000 av 18 000 | 36 000 av 36 000 | 30,6 ms fordonssökning | 0,02 ms | 3,9 ms | 0 |
+
+I det korta provets första sekund väntade 105 API-checkouter vid provögonblicket. Samma sekund tog rate-limit-frågan 2,3 ms p95 och API-poolen 253,0 ms p95. Vid sekund tre visade PostgreSQL fyra av sex API-anslutningar väntande på rådgivande lås. Minutprovet hade som mest 44 väntande API-checkouter vid ett sekundprov. Före sista avslutet var högsta API-p95 per tidsfönster 85,7 ms och högsta partner-p95 per tidsfönster 261,4 ms, båda under de första två sekunderna. I första sekunden mätte Node en maximal händelseslingefördröjning på 71,63 ms. GC:s största enskilda uppmätta paus i minutprovet var 13,85 ms. Ingen cgroup-strypning registrerades i något av proven, och minutprovets 59 PostgreSQL-stickprov visade inga lock-waits. Rapporten lokaliserar den korta latensöverträdelsen till anslutningskön och observerar rådgivande lås, utan att ange vilket aktörslås som orsakade kön eller vad som startade belastningsspiken.
+
+Klustren stängdes och städades. Minst 6 950 MiB ledigt observerades under minutprovet. Rårapporter och exitkoder finns i `/workspace/scratch/f01-pool-timeline-results.XaLG2I`. Aktiverade lokala färdigheter var investigation-mode, observability, verification och Supabase PostgreSQL-rådgivning. Supabase drift, Vercel, webbläsare och fysisk utrustning låg utanför det lokala provet.

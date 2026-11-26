@@ -149,7 +149,7 @@ export function httpSamplesMeetThresholds(samples) {
     route.accessChecksPassed ?? route.withinProposedThresholds) ?? sample.withinProposedThresholds);
 }
 
-export async function measureMixedReads(request, fixtures, rate, duration, { bounded = false, signal } = {}) {
+export async function measureMixedReads(request, fixtures, rate, duration, { bounded = false, signal, timeline } = {}) {
   const selectedRoutes = fixtures.roamingCosts ? { ...routes, ...roamingRoutes } : routes;
   const routeCycle = Object.keys(selectedRoutes).flatMap(key => Array(selectedRoutes[key].weight).fill(key));
   const measurements = new Map();
@@ -172,7 +172,9 @@ export async function measureMixedReads(request, fixtures, rate, duration, { bou
     const yielded = admission.shouldYield(pending.size, wait > 0);
     if (yielded) await yieldLoop();
     if (signal?.aborted) break;
-    const window = admission.record(index * 1_000 / rate, performance.now() - scheduled, pending.size, yielded);
+    const launchLag = performance.now() - scheduled;
+    const window = admission.record(index * 1_000 / rate, launchLag, pending.size, yielded);
+    timeline?.arrival(launchLag, pending.size);
     const key = routeCycle[index % routeCycle.length];
     const spec = selectedRoutes[key];
     if (!measurements.has(key)) measurements.set(key, { attempts: 0, dropped: 0, statuses: {}, errorCodes: {}, actorRoles: {},
@@ -212,7 +214,11 @@ export async function measureMixedReads(request, fixtures, rate, duration, { bou
         else sample.wrongPayload += 1;
       }
     }).catch(() => { sample.statuses.error = (sample.statuses.error ?? 0) + 1; })
-      .finally(() => { window.finished += 1; pending.delete(operation); });
+      .finally(() => {
+        timeline?.finish(key, performance.now() - scheduled);
+        window.finished += 1;
+        pending.delete(operation);
+      });
     pending.add(operation);
     maxInFlight = Math.max(maxInFlight, pending.size);
   }
