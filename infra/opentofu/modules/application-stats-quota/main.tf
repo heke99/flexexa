@@ -3,7 +3,7 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "~> 6.62.0"
+      version = "~> 6.62"
     }
   }
 }
@@ -13,17 +13,21 @@ data "aws_region" "current" {}
 data "aws_vpc" "selected" {
   id = var.vpc_id
 }
-data "aws_subnet" "private" {
-  for_each = var.private_subnet_ids
-  id       = each.value
+data "aws_subnet" "private_a" {
+  id = sort(tolist(var.private_subnet_ids))[0]
+}
+data "aws_subnet" "private_b" {
+  id = sort(tolist(var.private_subnet_ids))[1]
 }
 
 locals {
-  name    = "flexexa-dev-application-stats-quota"
-  issuer  = "oidc.vercel.com/div3rsa"
-  aud     = "https://vercel.com/div3rsa"
-  subject = "owner:div3rsa:project:flexexa:environment:preview"
-  fn_arn  = "arn:aws:lambda:eu-north-1:938095765653:function:${local.name}"
+  private_subnets = [data.aws_subnet.private_a, data.aws_subnet.private_b]
+  private_cidrs   = { eu-north-1a = "10.40.10.0/24", eu-north-1b = "10.40.11.0/24" }
+  name            = "flexexa-dev-application-stats-quota"
+  issuer          = "oidc.vercel.com/div3rsa"
+  aud             = "https://vercel.com/div3rsa"
+  subject         = "owner:div3rsa:project:flexexa:environment:preview"
+  fn_arn          = "arn:aws:lambda:eu-north-1:938095765653:function:${local.name}"
   eni_actions = [
     "ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets",
     "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses",
@@ -38,9 +42,13 @@ resource "terraform_data" "dev_boundary" {
         data.aws_region.current.region == "eu-north-1" &&
         lookup(data.aws_vpc.selected.tags, "Name", null) == "flexexa-dev-vpc" &&
         data.aws_vpc.selected.cidr_block == "10.40.0.0/16" &&
-        toset([for subnet in data.aws_subnet.private : subnet.cidr_block]) == toset(["10.40.10.0/24", "10.40.11.0/24"]) &&
-        toset([for subnet in data.aws_subnet.private : subnet.availability_zone]) == toset(["eu-north-1a", "eu-north-1b"]) &&
-        alltrue([for subnet in data.aws_subnet.private : subnet.vpc_id == var.vpc_id && lookup(subnet.tags, "Tier", null) == "private" && !subnet.map_public_ip_on_launch])
+        toset([for subnet in local.private_subnets : subnet.availability_zone]) == toset(keys(local.private_cidrs)) &&
+        alltrue([for subnet in local.private_subnets :
+          subnet.vpc_id == var.vpc_id &&
+          subnet.cidr_block == lookup(local.private_cidrs, subnet.availability_zone, null) &&
+          lookup(subnet.tags, "Tier", null) == "private" &&
+          !subnet.map_public_ip_on_launch
+        ])
       )
       error_message = "F-42 candidate is scoped to the reviewed Flexexa development AWS account, VPC and private subnets."
     }
