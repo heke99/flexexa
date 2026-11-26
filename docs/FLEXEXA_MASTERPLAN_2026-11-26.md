@@ -98,3 +98,10 @@ Kör lokala kontroller för berörda kodvägar och integrationer. För databasä
 Uppdatera varje fynd med källcommit, miljö, testbevis och beslut efter genomförd åtgärd. Räkna F-01–F-44 som granskningens arbetslista. Rapportera FX-001–016, R42–R58 och V1-registret enligt respektive acceptansmatris. Delbevis, senareläggning och driftrelease har olika betydelse för slutgodkännandet. [Kravmatris](progress/masterplan-remaining-2026-11-22.md) · [V1-registret](progress/masterplan-coverage.json)
 
 Denna plan använder projektets gransknings- och verifieringsfärdigheter, Supabase och PostgreSQL för katalog- och Advisor-avläsning samt AWS Containers för ECR. Webbläsar-, release- och betalningsfärdigheter används vid respektive implementation. Avläsningarna och dokumentationen ändrar ingen applikationskod, databas eller driftkonfiguration.
+
+
+## Implementationsstatus
+
+Den lokala RPC-kandidaten omfattar serveridentitet, verifierad adminaktör, aktuell rollkontroll i PostgreSQL, verifierad mottagare för adminmejl samt avgränsade tekniska fel och säker cache för publik statistik. Den publika applikationen behåller det kortlivade statistiksvaret på servern. Anropsbudget för statistik vid ingress återstår. Den verkställda CSP-kandidaten förbjuder objektinbäddning och begränsar basadressen. Script- och källpolicy behöver fortfarande granskas i rapportläge.
+
+Vid driftsättning behöver servermiljön `FLEXEXA_APPLICATIONS_SERVICE_KEY` för databasoperationerna. `FLEXEXA_SUPABASE_KEY` används fortsatt för användarens Auth-anrop. Adminmejl kräver en miljöbunden `FLEXEXA_ADMIN_ORIGIN`, den registrerade mottagaren i `FLEXEXA_ADMIN_EMAIL` samt befintlig Resend-konfiguration. Kör den nya RPC-migreringen och uppdatera Auth Edge-funktionen före webbdistributionen. Testa sedan statistik, ansökan, admin och cron i avsedd miljö. `FLEXEXA_APPLICATION_TEST_EMAIL` är en valfri preview-inställning för det tidigare testfallet.
