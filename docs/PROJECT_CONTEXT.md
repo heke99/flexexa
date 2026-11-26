@@ -4,7 +4,8 @@ Datum: 2026-11-01. Repo: heke99/flexexa. Marknad: Sverige. Domän: flexexa.com.
 
 ## Dokumentkarta och auktoritet
 
-- [Aktuell masterplan](FLEXEXA_MASTERPLAN_2026-11-01.md): laddabonnemang, gemensam webb/PWA, ett projekt utan monorepo och krav FX-001–016.
+- [Aktuell masterplan för återstående arbete](FLEXEXA_MASTERPLAN_2026-11-26.md) samlar fyra arbetspaket, F-01–F-44 och kvarvarande verifiering fram till produktion.
+- [Produktplan 2026-11-01](FLEXEXA_MASTERPLAN_2026-11-01.md) anger laddabonnemang, gemensam webb/PWA, ett projekt utan monorepo och krav FX-001–016.
 - [Reviderad byggordning 2026-11-22](FLEXEXA_REVISED_BUILD_ORDER_2026-11-22.md): företagsåtkomst, första laddpilot, R42–R58 och kapacitetskrav. Den namnger `heke99/charging-subscription` som bas för befintliga ladd-, kund- och ekonomiflöden.
 - [Leverantörsbeslut 2026-11-22](DECISIONS.md#beslut-2026-11-22--leverantörsval-för-laddpiloten): Enode är senarelagt. Första fysiska provet använder vald styrväg och samma acceptanskrav.
 - [V1-baslinje](../FLEXEXA_MASTER_BUILD_PROMPT_V1.md): bevarade långsiktiga energi-/marknadskrav. Den nya planens uttryckliga strukturändringar har företräde.
