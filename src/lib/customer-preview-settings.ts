@@ -1,15 +1,6 @@
-type Environment = Record<string, string | undefined>;
+import { httpsOrigin } from "./https-origin.ts";
 
-function httpsOrigin(value: string | undefined) {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && !url.username && !url.password &&
-      (value === url.origin || value === `${url.origin}/`) ? url.origin : null;
-  } catch {
-    return null;
-  }
-}
+type Environment = Record<string, string | undefined>;
 
 export function inspectCustomerPreview(env: Environment) {
   const preview = env.FLEXEXA_CUSTOMER_ACCOUNT_PREVIEW;
