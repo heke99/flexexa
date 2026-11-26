@@ -26,6 +26,12 @@ const password = randomUUID();
 const cluster = new EmbeddedPostgres({ databaseDir: join(scratch, 'db'), user: 'postgres', password, port,
   postgresFlags: ['-h', '127.0.0.1'], onLog: () => {}, onError: () => {} });
 const admin = new Pool({ host: '127.0.0.1', port, database: 'postgres', user: 'postgres', password });
+const openConnections = new Set();
+admin.on('connect', client => {
+  const closed = new Promise(done => client.once('end', done));
+  openConnections.add(closed);
+  void closed.then(() => openConnections.delete(closed));
+});
 let started = false;
 try {
   await cluster.initialise();
@@ -381,6 +387,8 @@ try {
 } finally {
   try {
     await admin.end();
+    // pg-pool can resolve end() before its clients have closed their sockets.
+    await Promise.all(openConnections);
   } finally {
     if (started) await cluster.stop();
     await rm(scratch, { recursive:true, force:true });
