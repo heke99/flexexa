@@ -449,3 +449,9 @@ Samma laddrevision med den nya källkodshashen körde också en 60-sekunderstopp
 Tre tvåsekundersprov med nativ PostgreSQL och laddrevision `a5f7427` gav vardera 200 väntade HTTP-utfall och 460 beständiga observationer utan avstämningsfel. Normal körning gav exitkod 0. Injicerad sen platsbrist och en injicerad PostgreSQL-diskfullsignal gav exitkod 2 och rätt stopporsaker. Sexton riktade tester passerade. Testklustren städades. Körkommando och summering finns lokalt i `/workspace/scratch/f01-guard-tail-results.dC5gJE`.
 
 Volyminventeringen bekräftade att `/tmp` rymmer 9 004 MiB totalt. `/workspace` hade 1 990 MiB ledigt vid den förkontrollen. Återställningsbara beroendekopior och Docker-data gav ingen verifierad väg till normalprofilens dåvarande krav på 9 471 MiB.
+
+### F-01 · Avbrott före och efter ett sparat planresultat
+
+`8adebf0` körde sex sekunder med 12 000 fordon, normal- och topplast, 1 000 väntade HTTP-utfall, 2 120 beständiga observationer och två planjobb utan tapp. En begränsad worker fick SIGKILL efter commit före slutkvittens. Ersättaren fann kön tom. Samma jobb, resultat och lease-token fanns kvar efter ett försök. Högsta läs-p95 var 42,8 ms. Ett tidigare prov med fungerande workeråterhämtning underkändes av läs-p95 på 1 080,3 ms. Ett injicerat fel efter claim gav exitkod 2 och städade subprocessen. [Mätdata](../../../scratch/f01-worker-ack-results.uGwrW8/summary.json)
+
+`d8c4f84` stoppade en worker efter claim före lösning och commit. Ersättaren fann kön tom medan leasen var giltig. Bara testjobbets lease-tid flyttades bakåt, och nästa worker använde ny token. Ordinarie solver gav ett beständigt resultat på 1 000 Wh. HTTP-replay gav samma jobb-ID, en jobbrad och exakt två försök. Provet använder en syntetisk lease-utgång och mäter ingen återhämtningstid under faktisk dygnslast. [Körkommando](../../../scratch/f01-native-lease-recovery.OSBjqk/README.md)
