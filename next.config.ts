@@ -1,4 +1,6 @@
 import type { NextConfig } from "next";
+import { PHASE_PRODUCTION_BUILD } from "next/constants";
+import { inspectCustomerPreview } from "./src/lib/customer-preview-settings.ts";
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
@@ -15,4 +17,12 @@ const nextConfig: NextConfig = {
     }];
   },
 };
-export default nextConfig;
+export default function config(phase: string) {
+  if (phase === PHASE_PRODUCTION_BUILD) {
+    const preview = inspectCustomerPreview(process.env);
+    if (preview.state === "invalid") {
+      throw new Error(`CUSTOMER_PREVIEW_CONFIGURATION_INVALID ${preview.issues.join(",")}`);
+    }
+  }
+  return nextConfig;
+}

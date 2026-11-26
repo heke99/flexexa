@@ -1,6 +1,7 @@
 import "server-only";
 
-import { customerAccountConfig } from "@/lib/customer-account-config";
+import { randomUUID } from "node:crypto";
+import { inspectCustomerPreview } from "@/lib/customer-preview-settings";
 import { isCustomerResourceId } from "@/lib/customer-accounts";
 import type { RequestedProductKey } from "@/lib/customer-product-access";
 import type { CustomerVehicleListPath } from "@/lib/customer-vehicles";
@@ -10,6 +11,8 @@ type AccountApiPath = "/v1/accounts" | `/v1/accounts/${string}/product-access` |
   `/v1/accounts/${string}/orders?limit=10` | CustomerVehicleListPath |
   `/v1/accounts/${string}/sessions?limit=10` | `/v1/accounts/${string}/sessions/${string}`;
 type AccountWrite = { status: 201 | 202; body: () => object | Response | Promise<object | Response> };
+type TechnicalClass = "CONFIGURATION_INVALID" | "COMMERCE_TIMEOUT" | "COMMERCE_INVALID_RESPONSE" |
+  "COMMERCE_REJECTED" | "COMMERCE_UNAVAILABLE" | "COMMERCE_TRANSPORT";
 
 function respond(body: object, status = 200) {
   return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -19,6 +22,17 @@ function isSameOrigin(request: Request) {
   const authority = request.headers.get("host");
   const scheme = new URL(request.url).protocol;
   return !!authority && request.headers.get("origin") === `${scheme}//${authority}`;
+}
+
+function customerRouteType(request: Request) {
+  const [, , , , resource, detail] = new URL(request.url).pathname.split("/");
+  switch (resource) {
+    case "produkter": return detail ? "product-request" : "products";
+    case "bestallningar": return "orders";
+    case "fordon": return "vehicles";
+    case "laddningar": return detail ? "session-detail" : "sessions";
+    default: return request.method === "POST" ? "account-create" : "accounts";
+  }
 }
 
 export async function readCustomerAccountApi(
@@ -83,21 +97,39 @@ async function customerAccountApi(
   normalize: (payload: unknown) => object | null,
   write?: AccountWrite,
 ) {
-  const config = customerAccountConfig();
-  if (!config) return respond({ error: "UNAVAILABLE" }, 404);
+  const requestId = randomUUID();
+  const attachId = (response: Response) => {
+    response.headers.set("X-Request-ID", requestId);
+    return response;
+  };
+  const send = (body: object, status: number) => attachId(respond(body, status));
+  const technicalFailure = (technicalClass: TechnicalClass, status = 503, upstreamStatus?: number, fields?: string[]) => {
+    console.error(JSON.stringify({ event: "customer_api_failure", requestId, route: customerRouteType(request), technicalClass,
+      ...(upstreamStatus === undefined ? {} : { upstreamStatus }), ...(fields ? { fields } : {}) }));
+    const response = send({ error: "UNAVAILABLE" }, status);
+    response.headers.set("X-Flexexa-Error-Class", technicalClass);
+    return response;
+  };
+
+  const preview = inspectCustomerPreview(process.env);
+  if (preview.state === "invalid") return technicalFailure("CONFIGURATION_INVALID", 404, undefined, preview.issues);
+  if (preview.state === "disabled") return send({ error: "UNAVAILABLE" }, 404);
+  const { config } = preview;
 
   const authorization = request.headers.get("authorization");
   if (!authorization || authorization.length >= 16391 || !/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/.test(authorization)) {
-    return respond({ error: "UNAUTHENTICATED" }, 401);
+    return send({ error: "UNAUTHENTICATED" }, 401);
   }
-  if (!path) return respond({ error: "INVALID_INPUT" }, 400);
+  if (!path) return send({ error: "INVALID_INPUT" }, 400);
   if (write && !isSameOrigin(request)) {
-    return respond({ error: "ACCESS_DENIED" }, 403);
+    return send({ error: "ACCESS_DENIED" }, 403);
   }
 
+  const deadline = AbortSignal.timeout(10000);
   try {
     const body = await write?.body();
-    if (body instanceof Response) return body;
+    if (body instanceof Response) return attachId(body);
+    const signal = AbortSignal.any([request.signal, deadline]);
     const upstream = await fetch(new URL(path, config.apiUrl), {
       method: write ? "POST" : "GET",
       headers: { Authorization: authorization, Accept: "application/json",
@@ -105,25 +137,40 @@ async function customerAccountApi(
       ...(write ? { body: JSON.stringify(body) } : {}),
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(10000)]),
+      signal,
     });
-    if (upstream.status === 401) return respond({ error: "UNAUTHENTICATED" }, 401);
-    if (upstream.status === 429) return respond({ error: "RATE_LIMITED" }, 429);
-    if (upstream.status === 404 && path.includes("/sessions/")) return respond({ error: "NOT_FOUND" }, 404);
-    if (upstream.status === 400 && (await upstream.json().catch(() => null))?.error === "INVALID_CURSOR") {
-      return respond({ error: "INVALID_CURSOR" }, 400);
+    if (upstream.status === 401) return send({ error: "UNAUTHENTICATED" }, 401);
+    if (upstream.status === 429) {
+      const response = send({ error: "RATE_LIMITED" }, 429);
+      const retry = upstream.headers.get("retry-after");
+      if (retry && /^\d{1,5}$/.test(retry) && Number(retry) <= 86400) response.headers.set("Retry-After", retry);
+      return response;
     }
-    if (upstream.status === 403) {
-      const payload = await upstream.json().catch(() => null);
-      const error = authErrors.includes(payload?.error) ? payload.error : "ACCESS_DENIED";
-      return respond({ error }, 403);
+    if (upstream.status === 404 && path.includes("/sessions/")) return send({ error: "NOT_FOUND" }, 404);
+    if (upstream.status === 400 || upstream.status === 403) {
+      const payload = await upstream.json().catch(() => {
+        signal.throwIfAborted();
+        return null;
+      });
+      if (upstream.status === 403) {
+        const error = authErrors.includes(payload?.error) ? payload.error : "ACCESS_DENIED";
+        return send({ error }, 403);
+      }
+      if (payload?.error === "INVALID_CURSOR") return send({ error: "INVALID_CURSOR" }, 400);
     }
-    if (upstream.status === 409 && write?.status === 201) return respond({ error: "PERSONAL_ACCOUNT_UNAVAILABLE" }, 409);
-    if (!upstream.ok || (write && upstream.status !== write.status)) return respond({ error: "UNAVAILABLE" }, 503);
+    if (upstream.status === 409 && write?.status === 201) return send({ error: "PERSONAL_ACCOUNT_UNAVAILABLE" }, 409);
+    if (!upstream.ok) return technicalFailure(upstream.status >= 500 ? "COMMERCE_UNAVAILABLE" : "COMMERCE_REJECTED", 503, upstream.status);
+    if (write && upstream.status !== write.status) return technicalFailure("COMMERCE_INVALID_RESPONSE", 503, upstream.status);
 
-    const payload = normalize(await upstream.json());
-    return payload ? respond(payload, write?.status ?? 200) : respond({ error: "UNAVAILABLE" }, 503);
+    try {
+      const payload = normalize(await upstream.json());
+      return payload ? send(payload, write?.status ?? 200) : technicalFailure("COMMERCE_INVALID_RESPONSE", 503, upstream.status);
+    } catch {
+      if (request.signal.aborted) return send({ error: "UNAVAILABLE" }, 503);
+      return technicalFailure(deadline.aborted ? "COMMERCE_TIMEOUT" : "COMMERCE_INVALID_RESPONSE", 503, upstream.status);
+    }
   } catch {
-    return respond({ error: "UNAVAILABLE" }, 503);
+    if (request.signal.aborted) return send({ error: "UNAVAILABLE" }, 503);
+    return technicalFailure(deadline.aborted ? "COMMERCE_TIMEOUT" : "COMMERCE_TRANSPORT");
   }
 }

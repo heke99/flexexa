@@ -45,3 +45,15 @@ Publicerad kontaktväg för dataskydd är `info@flexexa.com`. Trafexa Nordic AB 
 - Före kundaktivering övar utsedd handläggare både tillgång och radering med disponibla sandboxuppgifter. Kontrollera att båda ärendena upptäcks, att ansvar och svar kan följas, att radering respekterar beslutade undantag och att alla testuppgifter städas efteråt.
 
 Ärendemottagning och behörig läsning har körbevis i sandbox och lokala tester. Handläggningsövningen behöver kvitteras av Trafexa före produktionsaktivering.
+
+## Kund-API:ts svar och felsökning
+
+Båda förhandsvisningsflaggorna accepterar exakt `true` eller `false`. En utelämnad flagga betyder avstängt. E-postkod kräver en aktiv kontoförhandsvisning. En aktiv kontoförhandsvisning kräver två HTTPS-ursprung och Auth-projektets publika nyckel. Ogiltiga värden stoppar produktionsbygget. En ogiltig konfiguration som tillförts i drift ger HTTP 404 med `UNAVAILABLE`, teknikklassen `CONFIGURATION_INVALID` och loggade konfigurationsnamn.
+
+Kundproxyn svarar med `Cache-Control: no-store` och ett nytt servergenererat `X-Request-ID`. Svarets JSON är fortsatt `{error}` vid fel. Lokal ogiltig indata och avvisad sidmarkör ger HTTP 400. Saknad eller avvisad autentisering ger 401. Nekad åtkomst och de specifika kraven på MFA, återställning och verifierad e-post ger 403. Saknad laddsession ger 404. Konflikt vid skapande av privatkonto ger 409. Trafikbegränsning ger 429 med `Retry-After` när Commerce anger sekunder inom ett dygn.
+
+Övriga Commerce-fel ger HTTP 503 med `UNAVAILABLE`. Svarets `X-Flexexa-Error-Class` anger `COMMERCE_TIMEOUT` efter tio sekunder, `COMMERCE_TRANSPORT` vid nätfel eller omdirigering, `COMMERCE_REJECTED` för ett oväntat 4xx-svar, `COMMERCE_UNAVAILABLE` för 5xx och `COMMERCE_INVALID_RESPONSE` för ogiltigt svarsformat eller oväntad framgångsstatus vid skrivning. Strukturerade driftloggar innehåller samma korrelations-ID, en fast ruttkategori, teknikklassen och vid behov HTTP-status eller namnen på felkonfigurerade fält.
+
+Ett ogiltigt produktbeslut eller en ogiltig orderrad gör hela läsningen tillfälligt otillgänglig. Äldre ordrar utan prisavtal kan fortfarande visa referens och status. Bara en betald eller återbetald order med ett verifierat SEK-belopp för en vara visar pris. Kund-ID:n använder vanliga UUID-varianter och avvisar nil- och maxvärden. Fordonssidor följer Commerce-markören. En sista sida med exakt 25 fordon har också `nextCursor: null`.
+
+Kör `node scripts/web/verify-customer-api-contract.mjs` efter `pnpm build` för att prova felklassning, tidsgräns, konfigurationsgrind och loggfält mot en lokal HTTPS-fixture.
