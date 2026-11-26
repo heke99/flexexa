@@ -1,0 +1,49 @@
+{
+  "candidate": "2497f3ce9dafa82a3832d23702416891ca22b7e6",
+  "sandbox": {
+    "stack": "UPDATE_COMPLETE",
+    "worker": "7C7GzrAQsjVTT2pFVMjLt3Xb+rW5uThjl73Q+eeLUS0=",
+    "worker_state": "Active",
+    "worker_update": "Successful",
+    "api_same": true,
+    "ingress_same": true,
+    "probe": {
+      "status": 200,
+      "data": {
+        "ready": true,
+        "role": "charging_sandbox_worker",
+        "tlsVerified": true,
+        "fixtureRolledBack": true,
+        "workerEnabled": true,
+        "paymentKeyTypeValid": true
+      }
+    }
+  },
+  "production": {
+    "stack": "UPDATE_COMPLETE",
+    "worker": "v6xbltUsaciNDdfSLJeEySTvlQ0puUoRpk3Ye9NjQus=",
+    "worker_state": "Active",
+    "worker_update": "Successful",
+    "api_same": true,
+    "ingress_same": true,
+    "runtime_probe": {
+      "status": 200,
+      "data": {
+        "ready": true,
+        "role": "charging_worker",
+        "tlsVerified": true,
+        "fixtureRolledBack": true,
+        "workerEnabled": true,
+        "paymentKeyTypeValid": true
+      }
+    },
+    "provider_probe": {
+      "status": 200,
+      "data": {
+        "providerAccepted": true,
+        "live": true,
+        "readOnly": true
+      }
+    }
+  }
+}
