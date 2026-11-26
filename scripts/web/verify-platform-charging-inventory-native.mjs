@@ -151,18 +151,46 @@ try {
   if (process.argv.includes('--http')) {
     const signingKey = randomBytes(32);
     const serviceKey = randomUUID();
+    const factor = randomUUID();
+    const code = '648275';
+    let challengeId = randomUUID();
+    let wrongSession = false;
+    const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const token = (aal, key=signingKey, sessionId=session, extra={}) => {
+      const now = Math.floor(Date.now()/1000);
+      const message = encode({ alg:'HS256' }) + '.' + encode({ sub:actor, aud:'authenticated', iss:origin+'/auth/v1',
+        role:'authenticated', aal, session_id:sessionId, exp:now+60, iat:now, ...extra });
+      return 'Bearer ' + message + '.' + createHmac('sha256',key).update(message).digest('base64url');
+    };
     const fixture = createHttpServer(async (incoming, outgoing) => {
       const json = (status, body) => outgoing.writeHead(status, { 'Content-Type':'application/json' }).end(JSON.stringify(body));
       const parts = incoming.headers.authorization?.slice(7).split('.') ?? [];
+      const expected = createHmac('sha256', signingKey).update(parts.slice(0,2).join('.')).digest();
+      const supplied = Buffer.from(parts[2] ?? '', 'base64url');
+      const signed = expected.length === supplied.length && timingSafeEqual(expected, supplied);
       if (incoming.url === '/auth/v1/user') {
-        const expected = createHmac('sha256', signingKey).update(parts.slice(0,2).join('.')).digest();
-        const supplied = Buffer.from(parts[2] ?? '', 'base64url');
-        if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) return json(401, {});
-        return json(200, { id:actor });
+        if (!signed) return json(401, {});
+        return json(200, { id:actor, is_anonymous:false,factors:[{ id:factor,factor_type:'totp',status:'verified' }] });
       }
       const chunks = [];
       for await (const chunk of incoming) chunks.push(chunk);
       const body = Buffer.concat(chunks);
+      if (incoming.url === `/auth/v1/factors/${factor}/challenge` && signed) {
+        challengeId = randomUUID();
+        return json(200,{id:challengeId,expires_at:Math.floor(Date.now()/1000)+90});
+      }
+      if (incoming.url === `/auth/v1/factors/${factor}/verify` && signed) {
+        const verified = JSON.parse(body.toString('utf8'));
+        if (verified.code !== code || verified.challenge_id !== challengeId) return json(403, {});
+        if (!wrongSession) await admin.query("update auth.sessions set aal='aal2' where id=$1",[session]);
+        return json(200,{access_token:token('aal2',signingKey,wrongSession ? foreignSession : session).slice(7),refresh_token:'must-not-leave-server'});
+      }
+      if (incoming.url === '/rest/v1/rpc/flexexa_applications_admin' && incoming.headers.authorization === 'Bearer ' + serviceKey) {
+        const {p_actor,p_action,p_secret} = JSON.parse(body.toString('utf8'));
+        const {rows:[allowed]} = await admin.query("select exists(select from public.platform_memberships where user_id=$1 and status='active') as valid",[actor]);
+        return p_actor === actor && p_action === 'admin_list' && p_secret === secret && allowed.valid
+          ? json(200,{applications:[],next:null}) : json(403,{});
+      }
       if (incoming.url === '/functions/v1/flexexa-applications') {
         const response = await handleApplications(new Request(origin + incoming.url, {
           method:incoming.method, headers:incoming.headers, body,
@@ -197,13 +225,6 @@ try {
         if (!ready) await delay(100);
       }
       assert.equal(ready?.status,401);
-      const now = Math.floor(Date.now()/1000);
-      const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
-      const token = (aal, key=signingKey) => {
-        const message = encode({ alg:'HS256' }) + '.' + encode({ sub:actor, aud:'authenticated', iss:origin+'/auth/v1',
-          role:'authenticated', aal, session_id:session, exp:now+60, iat:now });
-        return 'Bearer ' + message + '.' + createHmac('sha256',key).update(message).digest('base64url');
-      };
       const read = (authorization, path='') => fetch(base+path, { headers:{ Authorization:authorization }, signal:AbortSignal.timeout(5000) });
       assert.equal((await read(token('aal2',randomBytes(32)))).status,401);
       assert.equal((await read(token('aal1'))).status,403);
@@ -219,7 +240,56 @@ try {
       const result = await allowed.json();
       assert.deepEqual(result, { ...response, generated_at:result.generated_at });
       assert.deepEqual(await counts(),{ receipts:2,events:2 });
-      console.log('Verified production Next HTTP, signed loopback Auth, Edge gateway and PostgreSQL through one request.');
+      await admin.query("update auth.sessions set aal='aal1' where id=$1",[session]);
+      const primary = 'flexexa_admin=' + token('aal1').slice(7);
+      const site = 'http://127.0.0.1:' + nextPort;
+      const browserOrigin = 'http://localhost:' + nextPort;
+      const mfa = (input,cookie=primary,requestOrigin=browserOrigin) => fetch(site+'/api/admin/session/mfa',{
+        method:'POST',headers:{Origin:requestOrigin,Cookie:cookie,'Content-Type':'application/json'},
+        body:JSON.stringify(input),signal:AbortSignal.timeout(10000),
+      });
+      const byCookie = cookie => fetch(base,{headers:{Cookie:cookie},signal:AbortSignal.timeout(10000)});
+      assert.equal((await byCookie(primary)).status,401);
+      assert.equal((await mfa({action:'challenge'},primary,'https://untrusted.test')).status,403);
+      assert.equal((await mfa({action:'challenge'},'')).status,401);
+      assert.equal((await mfa({action:'enroll'})).status,400);
+      const challenge = async () => {
+        const response = await mfa({action:'challenge'});
+        assert.equal(response.status,200);
+        assert.equal(response.headers.get('Cache-Control'),'private, no-store');
+        const content = await response.json();
+        assert.deepEqual(Object.keys(content),['challenge']);
+        return content.challenge;
+      };
+      const proof = await challenge();
+      const replaced = 'flexexa_admin=' + token('aal1',signingKey,session,{generation:'different'}).slice(7);
+      assert.equal((await mfa({action:'verify',challenge:proof,code},replaced)).status,400);
+      assert.equal((await mfa({action:'verify',challenge:proof,code:'000000'})).status,403);
+      wrongSession = true;
+      const deniedUpgrade = await mfa({action:'verify',challenge:proof,code});
+      assert.equal(deniedUpgrade.status,403);
+      assert.equal(deniedUpgrade.headers.has('Set-Cookie'),false);
+      wrongSession = false;
+      const upgrade = await mfa({action:'verify',challenge:await challenge(),code});
+      assert.equal(upgrade.status,200);
+      assert.deepEqual(await upgrade.json(),{verified:true});
+      const cookie = upgrade.headers.get('Set-Cookie');
+      for (const attr of ['HttpOnly','Secure','SameSite=strict','Path=/api/admin']) assert.ok(cookie.includes(attr));
+      const proofCookie = cookie.split(';')[0];
+      assert.equal((await byCookie(proofCookie)).status,401);
+      assert.equal((await byCookie(replaced+'; '+proofCookie)).status,401);
+      const inventory = await byCookie(primary+'; '+proofCookie);
+      assert.equal(inventory.status,200);
+      assert.deepEqual((await inventory.json()).companies,response.companies);
+      await admin.query("update public.platform_memberships set status='suspended' where id=$1",[member]);
+      assert.equal((await byCookie(primary+'; '+proofCookie)).status,403);
+      assert.equal((await mfa({action:'challenge'})).status,403);
+      const logout = await fetch(site+'/api/admin/session',{method:'DELETE',headers:{Origin:browserOrigin,Cookie:primary+'; '+proofCookie}});
+      assert.equal(logout.status,200);
+      assert.ok(logout.headers.getSetCookie().some(value=>value.startsWith('flexexa_admin_inventory=')&&value.includes('Max-Age=0')));
+      assert.equal((await byCookie(proofCookie)).status,401);
+      assert.deepEqual(await counts(),{receipts:3,events:3});
+      console.log('Verified production Next TOTP step-up, cookie isolation, session binding and revoked inventory access.');
     } finally {
       if (app.kill()) await once(app,'exit');
       fixture.closeAllConnections();

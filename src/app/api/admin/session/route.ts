@@ -1,5 +1,6 @@
 import {cookies} from "next/headers";
 import {NextResponse} from "next/server";
+import {adminCookieOptions,adminInventoryCookie} from "@/domains/applications/admin-mfa";
 import {randomUUID} from "node:crypto";
 import {settings,adminRpc,validOrigin,ApplicationError,reportApplicationFailure,limitedApplicationResponse} from "@/domains/applications/server";
 export const maxDuration=60;
@@ -58,6 +59,6 @@ export async function POST(request:Request){
   return NextResponse.json({error:message,requestId},{status:safe.status,headers});
  }
 }
-export async function DELETE(request:Request){if(!validOrigin(request))return NextResponse.json({error:"Nekad åtkomst"},{status:403});const response=NextResponse.json({ok:true});response.cookies.set("flexexa_admin","",{httpOnly:true,secure:true,sameSite:"strict",path:"/api/admin",maxAge:0});return response;}
+export async function DELETE(request:Request){if(!validOrigin(request))return NextResponse.json({error:"Nekad åtkomst"},{status:403});const response=NextResponse.json({ok:true});response.cookies.set("flexexa_admin","",{httpOnly:true,secure:true,sameSite:"strict",path:"/api/admin",maxAge:0});response.cookies.set(adminInventoryCookie,"",{...adminCookieOptions,maxAge:0});return response;}
 
 export async function PATCH(request:Request){if(!validOrigin(request))return NextResponse.json({error:"Nekad åtkomst"},{status:403});try{const token=(await cookies()).get("flexexa_admin")?.value;if(!token)throw Error();await adminRpc("admin_list",token,{page:0});const b=await request.json();if(typeof b.password!=="string"||b.password.length<12||b.password.length>128)return NextResponse.json({error:"Använd 12–128 tecken."},{status:400});const c=settings();const r=await fetch(c.url+"/auth/v1/user",{method:"PUT",headers:{apikey:c.key,Authorization:`Bearer ${token}`,"Content-Type":"application/json"},body:JSON.stringify({password:b.password}),signal:AbortSignal.timeout(15000)});if(!r.ok)return NextResponse.json({error:"Lösenordet kunde inte sparas. Logga in med en ny länk och försök igen."},{status:400});return NextResponse.json({message:"Lösenordet är sparat."});}catch{return NextResponse.json({error:"Logga in på nytt."},{status:401});}}

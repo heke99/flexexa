@@ -1,9 +1,11 @@
+import { cookies } from "next/headers";
+import { boundInventoryToken, adminInventoryCookie } from "@/domains/applications/admin-mfa";
 import { randomUUID } from "node:crypto";
 import { adminRpc, ApplicationError, reportApplicationFailure } from "@/domains/applications/server";
 import { isCustomerResourceId } from "@/lib/customer-accounts";
 
 export const dynamic = "force-dynamic";
-const privateHeaders = { "Cache-Control": "private, no-store", Vary: "Authorization" };
+const privateHeaders = { "Cache-Control": "private, no-store", Vary: "Authorization, Cookie" };
 
 function inventoryResponse(payload: unknown) {
   if (!payload || typeof payload !== "object" || !("mode" in payload) || payload.mode !== "live" ||
@@ -25,15 +27,19 @@ function inventoryResponse(payload: unknown) {
 
 export async function GET(request: Request) {
   const bearer = request.headers.get("authorization");
-  if (!bearer?.startsWith("Bearer ")) {
+  if (bearer !== null && !bearer.startsWith("Bearer ")) {
     return Response.json({ error: "UNAUTHENTICATED" }, { status: 401, headers: privateHeaders });
-  }
-  if (new URL(request.url).search) {
-    return Response.json({ error: "INVALID_INPUT" }, { status: 400, headers: privateHeaders });
   }
   const correlation = randomUUID();
   try {
-    const result = inventoryResponse(await adminRpc<unknown>("platform_inventory", bearer.slice(7), { correlation_id: correlation }));
+    const stored = bearer === null ? await cookies() : null;
+    const token = bearer !== null ? bearer.slice(7)
+      : boundInventoryToken(stored?.get("flexexa_admin")?.value, stored?.get(adminInventoryCookie)?.value);
+    if (!token) return Response.json({ error:"UNAUTHENTICATED" }, { status:401, headers:privateHeaders });
+    if (new URL(request.url).search) {
+      return Response.json({ error: "INVALID_INPUT" }, { status: 400, headers: privateHeaders });
+    }
+    const result = inventoryResponse(await adminRpc<unknown>("platform_inventory", token, { correlation_id: correlation }));
     if (!result) throw new ApplicationError("INVALID_INVENTORY_RESPONSE", 502);
     return Response.json(result, { headers: privateHeaders });
   } catch (error) {

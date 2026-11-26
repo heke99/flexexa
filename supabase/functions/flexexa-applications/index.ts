@@ -1,3 +1,5 @@
+import { verifiedAdminSession } from "../_shared/verified-admin-session.ts";
+
 const serverActions = new Set(["stats", "submit", "claim_email", "finish_email", "cleanup"]);
 const adminActions = new Set(["owner_login", "admin_list", "platform_inventory"]);
 const tokenPattern = /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/;
@@ -13,25 +15,6 @@ function rateLimited(upstream: Response) {
  const headers = new Headers(noStore);
  if (retry !== null && /^\d{1,5}$/.test(retry) && Number(retry) <= 86400) headers.set("Retry-After", retry);
  return Response.json({ error: "RATE_LIMITED" }, { status: 429, headers });
-}
-
-// Only decode claims after Supabase Auth has accepted the identical bearer.
-function inventorySession(authorization: string, actor: string, authOrigin: string) {
- try {
-  const payload = authorization.split(".")[1];
-  const claims = JSON.parse(atob(payload.replaceAll("-", "+").replaceAll("_", "/")));
-  const now = Math.floor(Date.now()/1000);
-  if (claims?.sub !== actor || claims.iss !== new URL(authOrigin).origin + "/auth/v1" ||
-   !(claims.aud === "authenticated" || (Array.isArray(claims.aud) && claims.aud.includes("authenticated"))) ||
-   claims.role !== "authenticated" || claims.aal !== "aal2" || claims.is_anonymous === true ||
-   Object.hasOwn(claims, "client_id") || (Array.isArray(claims.amr) && claims.amr.some(entry => entry?.method === "recovery")) ||
-   !Number.isInteger(claims.exp) || claims.exp <= now || !Number.isInteger(claims.iat) || claims.iat > now + 30 ||
-   (claims.nbf !== undefined && (!Number.isInteger(claims.nbf) || claims.nbf > now)) ||
-   typeof claims.session_id !== "string" || !actorPattern.test(claims.session_id)) return null;
-  return claims.session_id as string;
- } catch {
-  return null;
- }
 }
 
 export async function handleApplications(request: Request) {
@@ -81,8 +64,9 @@ export async function handleApplications(request: Request) {
    }
    actor = user.id;
    if (inventory) {
-    session = inventorySession(authorization, actor, url);
-    if (!session || user.is_anonymous === true) return error("ACCESS_DENIED", 403);
+    const verified = verifiedAdminSession(authorization.slice(7), actor, url);
+    if (verified?.assurance !== "aal2" || user.is_anonymous === true) return error("ACCESS_DENIED", 403);
+    session = verified.session;
    }
   }
 
