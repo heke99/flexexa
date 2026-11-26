@@ -77,6 +77,17 @@ export function networkHash(request: Request) {
  const identity = address && isIP(address) ? address : "unknown";
  return createHmac("sha256", settings().secret).update("applications-network:" + identity).digest("hex");
 }
+
+export function applicationTestStatus(email: string): boolean | null {
+ const configured = process.env.VERCEL_ENV === "preview"
+  ? process.env.FLEXEXA_APPLICATION_TEST_EMAIL?.trim().toLowerCase()
+  : undefined;
+ if (email === configured) {
+  return /^delivered(?:\+[a-z0-9][a-z0-9._-]{0,53})?@resend\.dev$/.test(email) ? true : null;
+ }
+ return email.endsWith("@resend.dev") ? null : false;
+}
+
 export function validOrigin(request:Request){return request.headers.get("origin")===new URL(request.url).origin;}
 export async function sendPendingEmails(max = 5) {
  let sent = 0;

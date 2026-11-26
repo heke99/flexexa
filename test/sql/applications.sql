@@ -114,3 +114,52 @@ end;
 $retention$;
 rollback;
 select 'PASS: hourly client and global limits, previous window isolation and metadata retention; rolled back' as result;
+
+begin;
+set local role service_role;
+do $simulator$
+declare
+ capability text := current_setting('flexexa.test_secret');
+ fixture text := 'delivered+flexexa-acquisition-replay@resend.dev';
+ request jsonb := '{"first_name":"Tekniskt","last_name":"Test","annual_miles":1500,"car":"Testbil","privacy_version":"applications-2026-11-02-v1","network_hash":"simulator-fixture"}';
+ before_stats jsonb := public.flexexa_applications('stats',capability);
+ result jsonb;
+begin
+ begin
+  perform public.flexexa_applications('submit',capability,request||jsonb_build_object('email',fixture,'is_test',false));
+  raise exception 'The simulator was accepted as a counted application';
+ exception when invalid_parameter_value then null;
+ end;
+ begin
+  perform public.flexexa_applications('submit',capability,request||'{"email":"ordinary@example.invalid","is_test":true}');
+  raise exception 'An ordinary recipient was accepted as a delivery fixture';
+ exception when invalid_parameter_value then null;
+ end;
+ begin
+  perform public.flexexa_applications('submit',capability,request||'{"email":"bounced+flexexa-acquisition-replay@resend.dev","is_test":true}');
+  raise exception 'A different simulator mode was accepted as a delivery fixture';
+ exception when invalid_parameter_value then null;
+ end;
+ result := public.flexexa_applications('submit',capability,request||jsonb_build_object('email',fixture,'is_test',true));
+ if result->>'created' is distinct from 'true' then raise exception 'A new labelled simulator was not created'; end if;
+ result := public.flexexa_applications('submit',capability,request||jsonb_build_object('email',upper(fixture),'is_test',true));
+ if result->>'created' is distinct from 'false' then raise exception 'A retry created another simulation'; end if;
+ if public.flexexa_applications('stats',capability) is distinct from before_stats then
+  raise exception 'A test submission changed the public count';
+ end if;
+end;
+$simulator$;
+reset role;
+do $simulator$
+begin
+ if (select count(*) from flexexa_acquisition.applications a
+  join flexexa_acquisition.email_jobs j on j.application_id=a.id
+  where a.email='delivered+flexexa-acquisition-replay@resend.dev'
+  and a.is_test and a.position is null and a.offer_group='test'
+  and j.payload->'to'=jsonb_build_array(a.email) and j.payload->>'subject' like '[Tekniskt test]%') <> 1 then
+  raise exception 'The scoped fixture did not receive exactly one labelled email job';
+ end if;
+end;
+$simulator$;
+rollback;
+select 'PASS: labelled preview simulator, boxed recipient, deduplication and unchanged totals; rolled back' as result;

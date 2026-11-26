@@ -3,8 +3,32 @@ import {registerHooks} from 'node:module';
 import assert from 'node:assert/strict';
 
 const hooks=registerHooks({resolve(specifier,context,next){return specifier==='server-only'?{shortCircuit:true,url:'data:text/javascript,export%20{}'}:next(specifier,context);}});
-const {sendPendingEmails,rpc,adminRpc,networkHash,reportApplicationFailure}=await import('../src/domains/applications/server.ts');
+const {sendPendingEmails,rpc,adminRpc,networkHash,reportApplicationFailure,applicationTestStatus}=await import('../src/domains/applications/server.ts');
 hooks.deregister();
+
+test('only the explicitly configured preview delivery address becomes a test submission', t => {
+ const originalEnv = process.env.VERCEL_ENV;
+ const originalAddress = process.env.FLEXEXA_APPLICATION_TEST_EMAIL;
+ t.after(() => {
+  if (originalEnv === undefined) delete process.env.VERCEL_ENV;
+  else process.env.VERCEL_ENV = originalEnv;
+  if (originalAddress === undefined) delete process.env.FLEXEXA_APPLICATION_TEST_EMAIL;
+  else process.env.FLEXEXA_APPLICATION_TEST_EMAIL = originalAddress;
+ });
+ const fixture = 'delivered+flexexa-1130@resend.dev';
+ process.env.FLEXEXA_APPLICATION_TEST_EMAIL = ' Delivered+Flexexa-1130@resend.dev ';
+ process.env.VERCEL_ENV = 'preview';
+ assert.equal(applicationTestStatus(fixture), true);
+ assert.equal(applicationTestStatus('delivered@resend.dev'), null);
+ assert.equal(applicationTestStatus('bounced+flexexa-1130@resend.dev'), null);
+ assert.equal(applicationTestStatus('applicant@example.invalid'), false);
+ process.env.FLEXEXA_APPLICATION_TEST_EMAIL = 'applicant@example.invalid';
+ assert.equal(applicationTestStatus('applicant@example.invalid'), null);
+ process.env.FLEXEXA_APPLICATION_TEST_EMAIL = fixture;
+ process.env.VERCEL_ENV = 'production';
+ assert.equal(applicationTestStatus(fixture), null);
+ assert.equal(applicationTestStatus('applicant@example.invalid'), false);
+});
 
 function setup(t,statuses){
  for(const [name,value] of Object.entries({FLEXEXA_SUPABASE_URL:'https://db.example.test',FLEXEXA_SUPABASE_KEY:'fixture',FLEXEXA_WAITLIST_SECRET:'fixture',RESEND_API_KEY:'fixture'})){
