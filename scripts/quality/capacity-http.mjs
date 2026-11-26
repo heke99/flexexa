@@ -14,6 +14,7 @@ import { enduranceStorageGuard, readEnduranceStoragePlan } from './capacity-endu
 import { measureEndurancePlans } from './capacity-endurance-plans.mjs';
 import { capacityHttpProbe } from './capacity-http-profile.mjs';
 import { capacityPeakTimeline } from './capacity-peak-timeline.mjs';
+import { prepareCapacityPlanLostAck } from './capacity-plan-worker-rehearsal.mjs';
 import { capacityIdentity } from './capacity-identity.mjs';
 import { capacityLoadSchedule, enduranceSegments } from './capacity-load-schedule.mjs';
 import { grantMixedPartnerScope, httpSamplesMeetThresholds, measureMixedReads, seedMixedRoutes } from './capacity-mixed-routes.mjs';
@@ -46,6 +47,7 @@ const { values } = parseArgs({ options: {
   'endurance-peak-start-seconds': { type: 'string' },
   'endurance-peak-seconds': { type: 'string' },
   'endurance-plan-interval-seconds': { type: 'string' },
+  'endurance-plan-lost-ack': { type: 'boolean' },
   'fixture-token-seconds': { type: 'string' },
   'scratch-dir': { type: 'string' },
   'storage-sample': { type: 'string' },
@@ -91,6 +93,8 @@ assert.ok(endurance || (values['endurance-seconds'] === undefined && values['fix
 assert.ok(endurancePlanInterval === null || (endurance && Number.isInteger(endurancePlanInterval)
   && endurancePlanInterval >= 3 && endurancePlanInterval <= enduranceSeconds),
   '--endurance-plan-interval-seconds requires --phase endurance and an integer from 3 to the duration of the phase');
+assert.ok(!values['endurance-plan-lost-ack'] || (endurance && endurancePlanInterval !== null),
+  '--endurance-plan-lost-ack requires --phase endurance and --endurance-plan-interval-seconds');
 if (endurance) {
   assert.ok(values.scenario && values['mixed-routes'] && values.telemetry,
     '--phase endurance requires explicit --scenario, --mixed-routes and --telemetry');
@@ -631,6 +635,8 @@ async function scenario(cluster, name) {
     }
     let reconciliation;
     if (endurance) {
+      const rehearseLostAck = values['endurance-plan-lost-ack']
+        ? await prepareCapacityPlanLostAck({ pool, checkout, python: values.python }) : undefined;
       const guard = await enduranceStorageGuard(scratchDir, { observeAfterAbort: true });
       enduranceEvidence = { startingFreeMiB, ...(storagePlan ? { storagePlan } : {}),
         segments: enduranceLoad.map(segment => ({ ...segment,
@@ -649,7 +655,7 @@ async function scenario(cluster, name) {
             telemetry.measure('normal', enduranceSeconds, { ...options, schedule: telemetrySchedule }),
             ...(endurancePlanInterval === null ? [] : [measureEndurancePlans({
               request, fixtures, vehicles, db, runFleetPlanJob, solve: problem => solveFleet(problem, { python: values.python }),
-              durationSeconds: enduranceSeconds, intervalSeconds: endurancePlanInterval, ...options,
+              durationSeconds: enduranceSeconds, intervalSeconds: endurancePlanInterval, rehearseLostAck, ...options,
             })]),
           ]);
         } finally {

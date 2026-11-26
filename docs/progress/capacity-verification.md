@@ -138,6 +138,8 @@ Tvåminutersprovet på `1bfc939` körde 12 000 fordon fördelade på tolv föret
 
 Provet följer autentiserad mottagning, aktiv köstatus i PostgreSQL, den ordinarie arbetaren med Pythonlösaren och resultatläsning via HTTP. När samma företag får en ny version kontrolleras att det äldre jobbets resultat har spärrats. Varje ny plan stäms av mot tillgängliga kvartar, fordonens effekt- och tidsgränser, platsens totala effektgräns och exakta energimål. Jobben är rådgivande. De genererar inga fysiska laddkommandon.
 
+Lägg till `--endurance-plan-lost-ack` tillsammans med planintervallet för att öva förlorad kvittens efter det första planjobbets commit. En disponibel subprocess med separat begränsad workerinloggning hämtar jobbet, stannar efter att leasen blivit synlig i PostgreSQL och kör sedan den ordinarie lösaren. Provet väntar in det beständiga resultatet, avslutar subprocessen med SIGKILL utan slutkvittens och startar en ny worker. Den nya arbetaren ska finna kön tom. Samma jobb, resultat, leasenyckel och ett försök stäms av mot PostgreSQL och den ordinarie HTTP-vägen. En extra lokal databasanslutning används för den disponibla arbetaren. Ruttgränser, planintervall, lagringsvakt och telemetrirater ligger kvar. Provet täcker omstart efter commit. Övertagande av en utgången lease efter ett tidigare avbrott är ett separat scenario.
+
 ```sh
 node scripts/quality/capacity-http.mjs \
   --charging /workspace/charging-subscription \
