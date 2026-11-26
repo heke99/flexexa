@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
+import { setImmediate as yieldLoop, setTimeout as delay } from 'node:timers/promises';
+import { capacityAdmission, pendingLoadLimit } from './capacity-admission.mjs';
 import { profile } from './capacity-profile.mjs';
 import { roamingRoutes } from './capacity-roaming-routes.mjs';
 import { capacityTimings } from './capacity-timings.mjs';
@@ -160,7 +161,7 @@ export async function measureMixedReads(request, fixtures, rate, duration, { bou
     ? [...fixtures.roamingBillers, ...fixtures.loadActors.filter(actor => actor.role === 'billing')] : [];
   const billingFor = iteration => billingActors[iteration % billingActors.length];
   const nextPartner = () => fixtures.privateCustomers[partnerReads++ % fixtures.privateCustomers.length];
-  const droppedByScheduledMinute = {};
+  const admission = capacityAdmission();
   const started = performance.now();
   for (let index = 0; index < rate * duration; index += 1) {
     if (signal?.aborted) break;
@@ -168,6 +169,10 @@ export async function measureMixedReads(request, fixtures, rate, duration, { bou
     const wait = scheduled - performance.now();
     if (wait > 0) await delay(wait);
     if (signal?.aborted) break;
+    const yielded = admission.shouldYield(pending.size, wait > 0);
+    if (yielded) await yieldLoop();
+    if (signal?.aborted) break;
+    const window = admission.record(index * 1_000 / rate, performance.now() - scheduled, pending.size, yielded);
     const key = routeCycle[index % routeCycle.length];
     const spec = selectedRoutes[key];
     if (!measurements.has(key)) measurements.set(key, { attempts: 0, dropped: 0, statuses: {}, errorCodes: {}, actorRoles: {},
@@ -182,10 +187,8 @@ export async function measureMixedReads(request, fixtures, rate, duration, { bou
       cycleLength: routeCycle.length });
     const caller = testCase.actor ?? actor;
     sample.actorRoles[caller.role] = (sample.actorRoles[caller.role] ?? 0) + 1;
-    if (pending.size >= 400) {
+    if (pending.size >= pendingLoadLimit) {
       sample.dropped += 1;
-      const minute = Math.floor(index / (rate * 60)) + 1;
-      droppedByScheduledMinute[minute] = (droppedByScheduledMinute[minute] ?? 0) + 1;
       continue;
     }
     const operation = request(caller, testCase.resource, testCase.options).then(result => {
@@ -209,7 +212,7 @@ export async function measureMixedReads(request, fixtures, rate, duration, { bou
         else sample.wrongPayload += 1;
       }
     }).catch(() => { sample.statuses.error = (sample.statuses.error ?? 0) + 1; })
-      .finally(() => pending.delete(operation));
+      .finally(() => { window.finished += 1; pending.delete(operation); });
     pending.add(operation);
     maxInFlight = Math.max(maxInFlight, pending.size);
   }
@@ -229,7 +232,7 @@ export async function measureMixedReads(request, fixtures, rate, duration, { bou
           && unexpectedErrorRatio <= profile.thresholds.criticalReadUnexpectedErrorRatioMax,
       }) };
   });
-  return { offeredRequestsPerSecond: rate, scheduledSeconds: duration, requests: scheduledRequests, maxInFlight, droppedByScheduledMinute,
+  return { offeredRequestsPerSecond: rate, scheduledSeconds: duration, requests: scheduledRequests, maxInFlight, ...admission.summary(),
     ...(bounded ? { plannedRequests: rate * duration, latencyMethod: 'bounded_hdr_3_significant_figures' } : {}),
     observedSeconds: Number(((performance.now() - started) / 1_000).toFixed(3)), routeSamples };
 }

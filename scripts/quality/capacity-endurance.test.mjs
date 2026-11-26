@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
+import { setImmediate as yieldLoop, setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -8,6 +8,7 @@ import { enduranceStorageGuard, projectEnduranceStorage } from './capacity-endur
 import { capacityIdentity } from './capacity-identity.mjs';
 import { httpSamplesMeetThresholds, measureMixedReads } from './capacity-mixed-routes.mjs';
 import { capacityTimings } from './capacity-timings.mjs';
+import { capacityAdmission } from './capacity-admission.mjs';
 
 const unpack = token => JSON.parse(Buffer.from(token.split('.')[1], 'base64url'));
 
@@ -58,6 +59,9 @@ test('unavailable scratch storage stops the schedule before issuing a request', 
       { bounded: true, signal: disk.signal });
     assert.equal(sampled.plannedRequests, 60_000);
     assert.equal(sampled.requests, 0);
+    assert.equal(sampled.admitted, 0);
+    assert.equal(sampled.finished, 0);
+    assert.deepEqual(sampled.admissionByScheduledMinute, []);
     assert.deepEqual(sampled.routeSamples, []);
   } finally {
     assert.equal(disk.stop().stopReason, 'SCRATCH_SPACE_UNAVAILABLE');
@@ -124,4 +128,29 @@ test('a read threshold or required denial failure rejects a completed capacity s
   assert.equal(httpSamplesMeetThresholds([exceeded]), false);
   assert.equal(httpSamplesMeetThresholds([{ routeSamples: [exceeded, denied] }]), false);
   assert.equal(httpSamplesMeetThresholds([{ routeSamples: [passed, unexpectedDenial] }]), false);
+});
+
+
+test('load admission yields once in an overdue full queue and accounts for any remaining drop', async () => {
+  const admission = capacityAdmission(1);
+  let pending = 1;
+  const completion = yieldLoop().then(() => { pending -= 1; });
+  assert.equal(admission.shouldYield(pending, false), true);
+  assert.equal(admission.shouldYield(pending, false), false);
+  await yieldLoop();
+  await completion;
+  const admitted = admission.record(59_999, 800, pending, true);
+  admitted.finished += 1;
+  assert.equal(admission.shouldYield(0, false), false);
+  assert.equal(admission.shouldYield(1, true), false);
+  assert.equal(admission.shouldYield(1, false), true);
+  assert.equal(admission.shouldYield(1, false), false);
+  admission.record(60_000, 850, 1, true);
+  assert.deepEqual(admission.summary(), { admitted: 1, finished: 1, droppedByScheduledMinute: { '2': 1 },
+    admissionByScheduledMinute: [
+      { minute: 1, scheduled: 1, admitted: 1, finished: 1, dropped: 0, capacityYields: 1, admittedAfterYield: 1,
+        maxAdmissionLagMs: 800 },
+      { minute: 2, scheduled: 1, admitted: 0, finished: 0, dropped: 1, capacityYields: 1, admittedAfterYield: 0,
+        maxAdmissionLagMs: 850 },
+    ] });
 });

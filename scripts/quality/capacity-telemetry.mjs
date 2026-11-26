@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
+import { setImmediate as yieldLoop, setTimeout as delay } from 'node:timers/promises';
+import { capacityAdmission, pendingLoadLimit } from './capacity-admission.mjs';
 import { profile } from './capacity-profile.mjs';
 import { capacityTimings } from './capacity-timings.mjs';
 
@@ -156,7 +157,7 @@ export function telemetryFixture({ EnergyService, storeEnergyShadow, simulatedEn
     const failures = {};
     let scheduled = 0;
     let dropped = 0;
-    const droppedByScheduledMinute = {};
+    const admission = capacityAdmission();
     let maxInFlight = 0;
     const started = performance.now();
     const startedAt = Date.now();
@@ -166,11 +167,13 @@ export function telemetryFixture({ EnergyService, storeEnergyShadow, simulatedEn
       const waiting = when - performance.now();
       if (waiting > 0) await delay(waiting);
       if (signal?.aborted) break;
+      const yielded = admission.shouldYield(active.size, waiting > 0);
+      if (yielded) await yieldLoop();
+      if (signal?.aborted) break;
+      const window = admission.record(event.offsetMs, performance.now() - when, active.size, yielded);
       scheduled += 1;
-      if (active.size >= 400) {
+      if (active.size >= pendingLoadLimit) {
         dropped += 1;
-        const minute = Math.floor(event.offsetMs / 60_000) + 1;
-        droppedByScheduledMinute[minute] = (droppedByScheduledMinute[minute] ?? 0) + 1;
         continue;
       }
       const { target } = event;
@@ -190,6 +193,7 @@ export function telemetryFixture({ EnergyService, storeEnergyShadow, simulatedEn
         const code = error.code ?? 'TELEMETRY_WRITE_ERROR';
         failures[code] = (failures[code] ?? 0) + 1;
       }).finally(() => {
+        window.finished += 1;
         active.delete(operation);
         if (perVehicle.get(target.vehicleId) === operation) perVehicle.delete(target.vehicleId);
       });
@@ -201,7 +205,7 @@ export function telemetryFixture({ EnergyService, storeEnergyShadow, simulatedEn
     const observedSeconds = (performance.now() - started) / 1_000;
     return {
       phase: kind, scheduledSeconds: duration, scheduled, committed: timings.count,
-      committedBySource, dropped, droppedByScheduledMinute, failures, maxInFlight, observedSeconds: Number(observedSeconds.toFixed(3)),
+      committedBySource, dropped, ...admission.summary(), failures, maxInFlight, observedSeconds: Number(observedSeconds.toFixed(3)),
       p95MsScheduledToShadowCommit: timings.percentile(0.95),
       allObservationsCommitted: !signal?.aborted && timings.count === scheduled,
       ...(bounded ? { planned: duration * profile.load.normal.telemetryEventsPerSecond,

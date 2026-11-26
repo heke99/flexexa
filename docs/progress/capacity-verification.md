@@ -349,3 +349,19 @@ node scripts/quality/capacity-http.mjs \
 En körd förkontroll med 7 516 MiB ledigt gav kod 2. Testverktyget rapporterade samma prognos och avbröt före start av PostgreSQL. Två separata fyrasekundersprov med nativ PostgreSQL och 12 000 fordon per fördelning gav vardera 400 väntade HTTP-utfall och 920 sparade observationer. PostgreSQL:s storleksmått lästes tillbaka och båda testdatabaserna städades.
 
 Fullt omprov och produktionslik acceptans för driftsatta klienter, fysisk leverantörstrafik, ekonomijobb och webhookåterspelning återstår.
+
+### F-01 · Mottagning och avslut per lastminut
+
+HTTP-provet med blandade rutter och telemetriprovet redovisar nu schemalagda, köade, avslutade och tappade operationer i `admissionByScheduledMinute`. Posterna räknas till minut enligt ursprunglig tidpunkt i lastprofilen. En avslutad operation har lämnat lastgeneratorns kö. Status, svarsinnehåll och beständig lagring kontrolleras fortsatt separat. Varje schemalagd operation ska antingen ha köats eller tappats, och varje köad operation ska avslutas före slutrapporten.
+
+När anrop ligger efter schemat och kön når 400 pågående operationer får händelseslingan en begränsad möjlighet att behandla redan färdiga operationer. En sammanhängande överbelastning får en sådan väntan. Vid fortsatt full kö räknas nya planerade operationer fortfarande som tapp. JSONL redovisar antal sådana väntningar, operationer som kunde köas efter väntan samt längsta tid från planerad tidpunkt till köbeslut. Testet med en avsiktligt full kö bekräftade både att en färdig operation kan frigöra plats och att fortsatt full kö ger ett redovisat tapp.
+
+På `c544bab` användes PostgreSQL 18.6, 57 migrationer, separata pooler på 6 API- och 4 telemetrianslutningar, syntetiska identiteter och 12 000 fordon. Trafiken erbjöd 300 HTTP-anrop och 600 observationer per sekund.
+
+| Fördelning | Provtid | HTTP med väntat utfall | Beständiga observationer | Högsta läs-p95 | Telemetri-p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ett företag | 10 s | 3 000 av 3 000 | 6 000 av 6 000 | 1 067,2 ms | 74,7 ms |
+| Tolv företag | 10 s | 3 000 av 3 000 | 6 000 av 6 000 | 74,9 ms | 14,8 ms |
+| Ett företag med instrumentering | 8 s | 2 400 av 2 400 | 4 800 av 4 800 | 364,8 ms | 96,8 ms |
+
+Alla tre lokala scheman slutfördes utan tapp eller paus vid kötaket. Det första koncentrerade provet gav kod 2 eftersom lästidsgränsen överskreds trots att alla anrop gav väntade svar. Längsta tid till HTTP-köbeslut var 62,4 ms och antalet pågående HTTP-anrop nådde 237. I det instrumenterade provet tog anskaffning av en API-anslutning 102,0 ms p95. Partnerruttens väntan på anslutning tog 101,0 ms p95 medan dess fordonsfråga tog 1,22 ms p95. Det visar väntan före databasfrågan i just det provet. De olika provtiderna och den delade lokala miljön begränsar jämförelsen. Samtliga tillfälliga databaser togs bort. Nytt tiominutersprov med jämförbara villkor och full dygnslast återstår.
