@@ -66,6 +66,15 @@ I laddrevision `0cc2c13` kräver avstämning av ett mätarbundet kommando att n�
 
 Den integrerade revisionen passerade 427 ordinarie backendtester med de låsta solverbiblioteken. Det villkorade kraschprovet kördes separat. Sandbox- och produktionsarkiven verifierades med SHA-256, miljömarkörer och filgränser. Källan från båda arkiven körde en riktig solverplan som UID 1000 i en befintlig härdad lokal container med matchande låsta Python- och Node-beroenden. Det fulla lokala Dockerbygget stoppades först av PyPI-åtkomst och sedan av signaturkontrollen för Ubuntus paketmetadata. En ny skannad image behöver byggas och ändringen testas på respektive driftsatt bas före publicering. Aktuell readiness gav 200 i båda miljöerna.
 
+Samma ändring i laddarbetaren tillämpades på vardera driftsatt bas. Båda baserna reproducerade felklassificeringen och båda kandidaterna passerade PostgreSQL-provet. En bytejämförelse mot respektive driftsatt källarkiv verifierade att endast laddarbetaren och det genererade versionsmanifestet ändrades i paketen. Manifesten håller fysisk styrning och betalningar avstängda.
+
+| Miljö | Driftsatt bas | Ny kandidat | Lokala prov |
+| --- | --- | --- | --- |
+| Sandbox | `a72a408` | `cb80c00`, arkiv `4c4887f7…` | 14 riktade test och ett PostgreSQL 18.6-prov |
+| Produktion | `eb09ea3` | `e52f6c2`, arkiv `4c7d7c7b…` | Tio riktade test, åtta test av driftspärrar och ett PostgreSQL 18.6-prov |
+
+CloudFormation granskade `sandbox-meter-reconciliation-build-4c4887f7` och visade ändring av CodeBuild-projektet samt S3-läsbehörigheten för exakt det nya arkivet. Ingen runtime-resurs finns med i ändringsmängden. Det privata källarkivet är uppladdat med SHA-256. [Sandboxpaketets verifiering](../../../scratch/flexexa-energy-0cc2c13.TYzjMHJi/narrow-sandbox/package-verification.json) · [Produktionspaketets verifiering](../../../scratch/flexexa-energy-0cc2c13.TYzjMHJi/narrow-production/package-verification.json)
+
 ## Fysisk körning på vald styrväg
 
 Enode är senarelagt. Pilotens kWh-flöde kan börja med en avtalad laddbox, till exempel via en direkt adapter eller en laddplattform med OCPP där utrustning och avtal medger det. Kontrollera varje kapabilitet mot den aktuella kombinationen av leverantör, plats och utrustning. [Leverantörsbeslut](../DECISIONS.md#beslut-2026-11-22--leverantörsval-för-laddpiloten)
