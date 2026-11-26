@@ -498,7 +498,7 @@ Migration `065` väljer `(principal_id, issuer)`. Den kan avgränsa båda villko
 
 Det ordinarie migreringsskriptet verifierade också uppgraderingen från en journal med de 59 tidigare migrationerna och en redan skapad session. `065` lade till ett giltigt, färdigt index och en journalpost. Sessionen var oförändrad och `migrate --check` gav `ready=true` med tomma listor för väntande, okända och ändrade migrationer. [Körlogg](../../../scratch/flexexa-bridge-verification.EfHsgv/backend-targeted.log)
 
-Supabase journalförde indexet i sandbox som `20261126173017`. En separat katalogavläsning bekräftade giltigt och redo index med de två förväntade nycklarna och bibehållen tvingande RLS i båda schemana. Produktionsschemat saknar fortsatt index 065. Prestandajämförelsen ovan avser den lokala volymen. [Driftverifiering](limited-rollout.md#commerce-sessioner-och-global-utloggning)
+Supabase journalförde indexet i sandbox som `20261126173017` och i produktion som `20261126174623`. En separat katalogavläsning bekräftade giltigt och redo B-träd med de två förväntade nycklarna och bibehållen tvingande RLS i båda schemana. Produktions-API:t gav 200 med verifierad databashälsa före och efter ändringen samt 401 för oinloggad säkerhetsläsning. Prestandajämförelsen ovan avser den lokala volymen. [Driftverifiering](limited-rollout.md#commerce-sessioner-och-global-utloggning)
 
 ### F-09 · Auth-pool och global utloggning
 
