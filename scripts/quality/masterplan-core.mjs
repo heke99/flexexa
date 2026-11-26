@@ -6,6 +6,7 @@ function keys(value,allowed){object(value);if(Object.keys(value).some(k=>!allowe
 function unique(items,key){if(new Set(items.map(key)).size!==items.length)fail('PLAN_DUPLICATE_ID');}
 const text=value=>typeof value==='string'&&value.trim().length>0;
 const sha=value=>typeof value==='string'&&/^[a-f0-9]{64}$/u.test(value);
+const gitSha=value=>typeof value==='string'&&/^[a-f0-9]{40}$/u.test(value);
 
 /** Source points retain context and exact text. They are NOT a count of atomic requirements. */
 export function scanMasterplan(source){
@@ -37,7 +38,7 @@ export function scanMasterplan(source){
 }
 
 /** Validates recorded coverage and evidence integrity, not the truth of a remote test or legal approval. */
-export function assessMasterplan(scan,ledger,implementationSha){
+export function assessMasterplan(scan,ledger,implementationSha,{readLocalEvidence}={}){
  keys(ledger,['schema_version','source_path','source_sha256','catalog_sha256','point_count','sections','phases','assessments','evidence']);
  if(ledger.schema_version!==1||ledger.source_path!=='FLEXEXA_MASTER_BUILD_PROMPT_V1.md'||!sha(implementationSha))fail('PLAN_SCHEMA_INVALID');
  if(ledger.source_sha256!==scan.source_sha256||ledger.catalog_sha256!==scan.catalog_sha256||ledger.point_count!==scan.point_count)fail('PLAN_SOURCE_DRIFT');
@@ -53,9 +54,19 @@ export function assessMasterplan(scan,ledger,implementationSha){
   unique(e.covers,x=>x);
   if(e.covers.some(id=>!lookup.has(id)))fail('PLAN_EVIDENCE_SCOPE_INVALID');
   for(const check of e.checks){
-   keys(check,['run_id','head_sha','conclusion','reference']);
-   if(!Number.isSafeInteger(check.run_id)||check.run_id<1||typeof check.head_sha!=='string'||!/^[a-f0-9]{40}$/u.test(check.head_sha)||
-    check.conclusion!=='success'||check.reference!==`https://github.com/heke99/flexexa/actions/runs/${check.run_id}`)fail('PLAN_CHECK_EVIDENCE_INVALID');
+   if(object(check).kind==='local'){
+    keys(check,['kind','head_sha','conclusion','command','reference','sha256']);
+    if(!gitSha(check.head_sha)||check.conclusion!=='success'||!text(check.command)||!text(check.reference)||
+     !/^docs\/progress\/(?:[A-Za-z0-9][A-Za-z0-9._-]*\/)*[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(check.reference)||!sha(check.sha256))fail('PLAN_CHECK_EVIDENCE_INVALID');
+    let artifact;
+    try {artifact=readLocalEvidence?.(check.reference);} catch {fail('PLAN_LOCAL_EVIDENCE_UNREADABLE');}
+    if(!Buffer.isBuffer(artifact)||artifact.length===0)fail('PLAN_LOCAL_EVIDENCE_UNREADABLE');
+    if(hash(artifact)!==check.sha256)fail('PLAN_LOCAL_EVIDENCE_DIGEST_MISMATCH');
+   }else{
+    keys(check,['run_id','head_sha','conclusion','reference']);
+    if(!Number.isSafeInteger(check.run_id)||check.run_id<1||!gitSha(check.head_sha)||
+     check.conclusion!=='success'||check.reference!==`https://github.com/heke99/flexexa/actions/runs/${check.run_id}`)fail('PLAN_CHECK_EVIDENCE_INVALID');
+   }
   }
   evidence.set(e.id,e);
  }
@@ -86,7 +97,7 @@ export function assessMasterplan(scan,ledger,implementationSha){
   recorded_plan_ready:counts.verified===points.length&&ledger.sections.every(s=>s.status==='verified')&&ledger.phases.every(p=>p.status==='verified'),
   point_count:points.length,counts,sections:ledger.sections,phases:ledger.phases,points,
   limitations:['Source points preserve source lines, not independent semantic requirement counts.',
-   'Evidence records must be imported only after actual CI, resource review and external approval verification.',
-   'This offline validator checks recorded scope and hashes; it does not authenticate GitHub evidence or authorize deployment.',
+   'Evidence records must follow actual execution and any required resource review and external approvals.',
+   'This offline validator checks recorded scope and hashes, including local evidence files. It does not authenticate test outcomes or authorize deployment.',
    'A green coverage check never means a phase, live provider, electrical control or market role is ready.']};
 }

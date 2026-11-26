@@ -17,7 +17,13 @@ for(const file of files){
  const bytes=fs.readFileSync(absolute);digest.update(`${file}\0${bytes.length}\0`);digest.update(bytes);
 }
 const scan=scanMasterplan(read('FLEXEXA_MASTER_BUILD_PROMPT_V1.md'));
-const report=assessMasterplan(scan,JSON.parse(read('docs/progress/masterplan-coverage.json')),digest.digest('hex'));
+const report=assessMasterplan(scan,JSON.parse(read('docs/progress/masterplan-coverage.json')),digest.digest('hex'),{
+ readLocalEvidence(file){
+  const absolute=path.join(root,file);
+  if(!files.includes(file)||!fs.lstatSync(absolute).isFile()||fs.realpathSync(absolute)!==absolute)return null;
+  return fs.readFileSync(absolute);
+ },
+});
 report.clean_worktree=execFileSync('git',['status','--porcelain','--untracked-files=all'],{cwd:root,encoding:'utf8'}).trim()==='';
 report.recorded_plan_ready &&= report.clean_worktree;
 const output=path.join(root,'.flexexa/index/masterplan-report.json');fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,JSON.stringify(report,null,2)+'\n');
