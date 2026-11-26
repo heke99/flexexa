@@ -500,6 +500,14 @@ Det ordinarie migreringsskriptet verifierade också uppgraderingen från en jour
 
 Supabase journalförde indexet i sandbox som `20261126173017` och i produktion som `20261126174623`. En separat katalogavläsning bekräftade giltigt och redo B-träd med de två förväntade nycklarna och bibehållen tvingande RLS i båda schemana. Produktions-API:t gav 200 med verifierad databashälsa före och efter ändringen samt 401 för oinloggad säkerhetsläsning. Prestandajämförelsen ovan avser den lokala volymen. [Driftverifiering](limited-rollout.md#commerce-sessioner-och-global-utloggning)
 
+En ny Advisor-avläsning gav 87 oindexerade främmande nycklar, varav 41 i vardera laddschemat. Tidigare Advisor-underlag omfattade 89. Katalogdelen för sessionsindexet är verifierad i båda miljöerna. Den inloggade releaseacceptansen för Commerce återstår. [Advisors FK-regel](https://supabase.com/docs/guides/database/database-linter?lint=0001_unindexed_foreign_keys)
+
+### F-10 · Index utan registrerad läsning
+
+Den 26 november matchades alla 89 aktuella Advisor-poster för oanvända index mot PostgreSQL 17.6 via `pg_index`, `pg_constraint` och `pg_stat_all_indexes`. Två index upprätthåller exklusionsvillkor. `asset_connections_tenant_id_provider_account_id_external_a_excl` och `consent_no_active_overlap` har noll läsningar i statistiken och skyddar fortfarande överlappningsregler vid skrivning. De övriga 87 upptog tillsammans 920 KiB. Det största indexet i gruppen upptog 16 KiB. I de fem granskade verksamhetsschemana fanns inga exakta indexdubbletter där minst en hade noll läsningar. Jämförelsen omfattade nycklar, ordning, operatorklass, villkor, uttryck och indexegenskaper.
+
+Databasens observerade `stats_reset` var 25 augusti 2026 kl. 20.33 UTC. Index som skapats senare har kortare faktisk observationsperiod. Bland träffarna finns sandboxens nya `app_sessions_principal_issuer`, schemalagd planering, förarinbjudningar och dataförfrågningar. Indexen ligger kvar. Uppföljningen ska följa de faktiska frågevägarna vid representativ last och de sällankörda flödena. [Advisors indexregel](https://supabase.com/docs/guides/database/database-linter?lint=0005_unused_index) · [Exklusionsvillkor](https://www.postgresql.org/docs/current/ddl-constraints.html#DDL-CONSTRAINTS-EXCLUSION)
+
 ### F-09 · Auth-pool och global utloggning
 
 Supabase Advisor rapporterade en fast pool på 10. `flexexa-dev` körde PostgreSQL 17.6 med 60 maximala och tre reserverade anslutningar. Rollen `supabase_auth_admin` saknade egen rollgräns. Vid det skrivskyddade stickprovet sågs 13 andra klientanslutningar och inga direkta Auth-backends. Värdens `/auth/v1/health` rapporterade GoTrue `v2.199.0`. [Miljö och provmetod](../../../scratch/f09-native-auth-budget/README.md)
