@@ -54,8 +54,12 @@ export function rpc<T = Record<string, unknown>>(action: ServerAction, data: Rec
  return callRpc<T>(action, data);
 }
 
+export function isAdminAccessToken(token: unknown): token is string {
+ return typeof token === "string" && token.length <= 16384 && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(token);
+}
+
 export async function adminRpc<T = Record<string, unknown>>(action: AdminAction, token: string, data: Record<string, unknown> = {}): Promise<T> {
- if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token) || token.length > 16384) {
+ if (!isAdminAccessToken(token)) {
   throw new ApplicationError("UNAUTHENTICATED", 401);
  }
  return callRpc<T>(action, data, token);
