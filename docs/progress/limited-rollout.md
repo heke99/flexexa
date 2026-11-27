@@ -211,3 +211,7 @@ Den 27 november verifierades lokal utloggning på den skyddade Commerce-förhand
 Den separata skyddade provversionen `14955d3` har en uttryckligt bekräftad åtgärd för **Logga ut alla**, begränsad till Commerce-sandboxen. Lokalt passerade 139 tester och ett Chromium-prov med tre isolerade sessioner. Vercel `dpl_CaSzvqPT7urQmwwao8L6jsR8SRF7` matchade 97 källfiler och levererade inloggningsvyn med provflaggan aktiv. Värdprovet återstår. [Skyddad provversion](https://flexexa-18spu9xms-div3rsa.vercel.app/app/konto/oversikt)
 
 Slutavräkningens teståterbetalning använder samma beloppsspärr i `1f9fbf3`. Regressionen visar att 38 000 öre avvisas när vald betalning bara har täckt 37 999 öre på fakturan. Kundens tillgodohavande bevaras och befintliga återbetalnings-ID:n kan läsas tillbaka. 144 fokuserade prov och 16 native PostgreSQL-prov passerade för kandidaten. Integrationen gav 109 godkända prov för databas och slutkredit. Testvägen är separat från betalningar i produktion.
+
+### TypeScript 6.0.3 i webbproduktion
+
+Produktionskandidaten `814a8e1` ändrar webbens TypeScript-paket och låsfil från basen `e449fc8`. Låst installation, typkontroll, lint, produktionsbygge, 142 tester och Chromium på dator- och mobilbredd passerade. Commerce-katalogprovet hoppades över med sitt befintliga miljövillkor. Skyddad preview `dpl_FVkJgCgJwo54zTQj77sZKpweAnqY` och produktion `dpl_69UQMMSdAhDxofSLz2xxhDRfw3Sx` hade samma 94 verifierade källfiler. Båda Flexexa-domänerna svarade med det nya produktions-ID:t.
