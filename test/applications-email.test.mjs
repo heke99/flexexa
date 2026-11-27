@@ -6,6 +6,14 @@ const hooks=registerHooks({resolve(specifier,context,next){return specifier==='s
 const {sendPendingEmails,rpc,adminRpc,networkHash,reportApplicationFailure}=await import('../src/domains/applications/server.ts');
 hooks.deregister();
 
+const jobId = '23c49560-d404-4b0e-a525-35ae2642ba3b';
+const claimId = attempt => '5a8494a1-8670-4f07-a00d-' + String(attempt).padStart(12, '0');
+const emailPayload = {
+ to: ['queue@example.invalid'], from: 'Flexexa via Trafexa Nordic <info@trafexa.com>',
+ text: 'Hej!\n\nTack för din ansökan.', subject: 'Tack för din ansökan till Flexexa', reply_to: 'info@flexexa.com',
+};
+const emailClaim = attempt => ({ id: jobId, claim_token: claimId(attempt), payload: emailPayload });
+
 function setup(t,statuses){
  for(const [name,value] of Object.entries({FLEXEXA_SUPABASE_URL:'https://db.example.test',FLEXEXA_SUPABASE_KEY:'fixture',FLEXEXA_WAITLIST_SECRET:'fixture',RESEND_API_KEY:'fixture'})){
   const previous=process.env[name];process.env[name]=value;
@@ -19,7 +27,7 @@ function setup(t,statuses){
    return Response.json(status===200?{id:'provider-job-'+claimed}:{},{status});
   }
   const input=JSON.parse(body);
-  if(input.action==='claim_email')return Response.json(claimed<statuses.length?{id:String(++claimed),claim_token:'claim-'+claimed,payload:{}}:null);
+  if(input.action==='claim_email')return Response.json(claimed<statuses.length?emailClaim(++claimed):null);
   assert.equal(input.action,'finish_email');outcomes.push(input.data.outcome);
   return Response.json({updated:1});
  });
@@ -38,6 +46,29 @@ test('retryable email failure stops the current batch rather than retrying in a 
  assert.deepEqual(outcomes,['retry']);
 });
 
+test('only JSON null means no email job and malformed claims cause no side effects', async t => {
+ setup(t, []);
+ const valid = emailClaim(1);
+ const invalid = [false, 0, '', [], {}, { ...valid, id: 'broken' }, { ...valid, claim_token: null },
+  { ...valid, payload: [] }, { ...valid, payload: null }, { ...valid, payload: { ...emailPayload, reply_to: 1 } },
+  { ...valid, payload: { ...emailPayload, to: ['a@example.invalid', 'b@example.invalid'] } },
+  { ...valid, payload: { ...emailPayload, to: ['a\r\n@example.invalid'] } },
+  { ...valid, payload: { ...emailPayload, subject: '' } },
+  { ...valid, payload: { ...emailPayload, bcc: ['elsewhere@example.invalid'] } }];
+ let claim = null;
+ const calls = t.mock.method(globalThis, 'fetch', async (url, options) => {
+  assert.equal(url, 'https://db.example.test/functions/v1/flexexa-applications');
+  assert.equal(JSON.parse(options.body).action, 'claim_email');
+  return Response.json(claim);
+ });
+ assert.equal(await sendPendingEmails(), 0);
+ for (const candidate of invalid) {
+  claim = candidate;
+  await assert.rejects(sendPendingEmails(), { code: 'INVALID_EMAIL_CLAIM', status: 502 });
+ }
+ assert.equal(calls.mock.callCount(), invalid.length + 1);
+});
+
 test('an accepted email whose response was lost is reconciled with the same provider key', async t => {
  setup(t, []);
  const completions = [];
@@ -46,7 +77,8 @@ test('an accepted email whose response was lost is reconciled with the same prov
  t.mock.method(globalThis, 'fetch', async (url, options) => {
   if (url === 'https://api.resend.com/emails') {
    const key = options.headers['Idempotency-Key'];
-   assert.equal(key, 'flexexa-application-job-1');
+   assert.equal(key, 'flexexa-application-' + jobId);
+   assert.equal(options.body, JSON.stringify(emailPayload));
    if (!accepted.has(key)) {
     accepted.set(key, { id: 'provider-1', body: options.body });
     throw new Error('fixture dropped response after provider acceptance');
@@ -57,7 +89,7 @@ test('an accepted email whose response was lost is reconciled with the same prov
   const { action, data } = JSON.parse(options.body);
   if (action === 'claim_email') {
    attempt++;
-   return Response.json({ id: 'job-1', claim_token: `claim-${attempt}`, payload: { to: ['queue@example.invalid'] } });
+   return Response.json(emailClaim(attempt));
   }
   assert.equal(action, 'finish_email');
   completions.push(data);
@@ -67,8 +99,8 @@ test('an accepted email whose response was lost is reconciled with the same prov
  assert.equal(await sendPendingEmails(1), 1);
  assert.equal(accepted.size, 1);
  assert.deepEqual(completions, [
-  { id: 'job-1', claim_token: 'claim-1', outcome: 'retry', error: 'TRANSPORT_UNCERTAIN' },
-  { id: 'job-1', claim_token: 'claim-2', outcome: 'sent', error: '', provider_id: 'provider-1' },
+  { id: jobId, claim_token: claimId(1), outcome: 'retry', error: 'TRANSPORT_UNCERTAIN' },
+  { id: jobId, claim_token: claimId(2), outcome: 'sent', error: '', provider_id: 'provider-1' },
  ]);
 });
 
@@ -80,13 +112,13 @@ test('empty provider receipts and stale or invalid database confirmations cannot
  t.mock.method(globalThis, 'fetch', async (url, options) => {
   if (url === 'https://api.resend.com/emails') return Response.json(receipt);
   const { action, data } = JSON.parse(options.body);
-  if (action === 'claim_email') return Response.json({ id: 'job-1', claim_token: 'claim-1', payload: {} });
+  if (action === 'claim_email') return Response.json(emailClaim(1));
   assert.equal(action, 'finish_email');
   completions.push(data);
   return Response.json(confirmation);
  });
  await assert.rejects(sendPendingEmails(1), { code: 'INVALID_EMAIL_RECEIPT', status: 502 });
- assert.deepEqual(completions[0], { id: 'job-1', claim_token: 'claim-1', outcome: 'retry', error: 'INVALID_EMAIL_RECEIPT' });
+ assert.deepEqual(completions[0], { id: jobId, claim_token: claimId(1), outcome: 'retry', error: 'INVALID_EMAIL_RECEIPT' });
  receipt = { id: 'provider-1' };
  confirmation = { updated: 0 };
  assert.equal(await sendPendingEmails(1), 0);

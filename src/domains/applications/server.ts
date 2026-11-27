@@ -82,11 +82,33 @@ export function networkHash(request: Request) {
  return createHmac("sha256", settings().secret).update("applications-network:" + identity).digest("hex");
 }
 export function validOrigin(request:Request){return request.headers.get("origin")===new URL(request.url).origin;}
+
+const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const mailboxPattern = /^[^\s@\p{Cc}\p{Cs}]+@[^\s@\p{Cc}\p{Cs}]+\.[^\s@\p{Cc}\p{Cs}]+$/u;
+
+function parseEmailClaim(value: unknown) {
+ if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+ const { id, claim_token, payload } = value as Record<string, unknown>;
+ if (typeof id !== "string" || !uuidPattern.test(id) ||
+     typeof claim_token !== "string" || !uuidPattern.test(claim_token) ||
+     !payload || typeof payload !== "object" || Array.isArray(payload) || Object.keys(payload).length !== 5) return null;
+ const { from, reply_to, to, subject, text } = payload as Record<string, unknown>;
+ if (typeof from !== "string" || !from.trim() || /[\p{Cc}\p{Cs}]/u.test(from) ||
+     typeof reply_to !== "string" || !mailboxPattern.test(reply_to) ||
+     !Array.isArray(to) || to.length !== 1 || typeof to[0] !== "string" || !mailboxPattern.test(to[0]) ||
+     typeof subject !== "string" || !subject.trim() || /[\p{Cc}\p{Cs}]/u.test(subject) ||
+     typeof text !== "string" || !text.trim()) return null;
+ // Keep the serialized payload unchanged when retrying under the same provider key.
+ return { id, claim_token, payload };
+}
+
 export async function sendPendingEmails(max = 5) {
  let sent = 0;
  for (let i = 0; i < max; i++) {
-  const job = await rpc<{ id: string; claim_token: string; payload: unknown } | null>("claim_email");
-  if (!job) break;
+  const claim = await rpc<unknown>("claim_email");
+  if (claim === null) break;
+  const job = parseEmailClaim(claim);
+  if (!job) throw new ApplicationError("INVALID_EMAIL_CLAIM", 502);
 
   let outcome = "retry";
   let error = "TRANSPORT_UNCERTAIN";
