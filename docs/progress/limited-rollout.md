@@ -289,3 +289,17 @@ Sandboxprovet gav status 200 för databasroll, TLS, återställd fixtur och Stri
 F-06 för förarinbjudningar och fakturabindning journalfördes i sandbox som `20261127095340` och därefter i produktion som `20261127095628`. Laddrepo `7d5b7a1` innehåller de två rollproven. PostgreSQL 17.6 verifierade båda policyformerna i båda schemana. Tolv F-06-prov passerade på PostgreSQL 18.6. De avgränsade värdproven godkände tillämplig ägar-, mottagar-, API- och workeråtkomst, avslag för andra konton, fakturakvittens och återställning av testposter. Fakturaprovet använde syntetisk databasfixtur och gjorde inga Stripe-anrop.
 
 Webb `469069a` validerar mejlköns svar före leverantörsanrop och rapporterar ogiltig köpost som korrelerat 502. Giltiga omförsök behåller sin idempotensnyckel. Lokalt produktionsbygge, Chromium och 143 tester passerade i releasebasen. Integrationsgrenen `746e0e9` gav 162 godkända prov och ett miljövillkorat hopp. Skyddad preview `dpl_5KNqgy6rDrE6ETG8T6mwtbktsoWg` och produktion `dpl_DdYZeGUah2mV6ueRhqofemoPqCEd` matchade 94 källfiler. Båda domänerna gav rätt release-ID, statistik gav 200 och cron nekade oinloggat anrop med 401. Det positiva mejlprovet behöver fortfarande skyddad preview med avsedd databas- och mejlkonfiguration.
+
+### Ägarlänk, auditförkontroll och rapportlast
+
+Webb `7054e99` kräver ett giltigt leverantörskvitto innan ägarinloggningen bekräftar utskick. Lokalt produktionsbygge verifierade nio ogiltiga 2xx-svar, giltigt kvitto samt leverantörens kvot- och tjänstefel. Kandidatens 143 tester passerade med ett villkorat hopp. Skyddad preview `dpl_Hm4mJVTukVVRXTUHJezJ643DCV55` och produktion `dpl_DyHhEoxKGXQ7614QYZs1suNxoRhL` matchade alla 94 källfiler. Båda domänerna serverade produktionsrevisionen. Statistik gav 200 och oinloggad adminlista 401.
+
+Auditförslaget matchade värdtabellens ACL, funktionshashar, append-only-trigger och policyer. En transaktion verifierade den samlade läspolicyn och rollback återställde de två ursprungliga policyerna. Det positiva autentiserade värdprovet med avsedda roller återstår.
+
+Kapacitetsrevision `6230eed` kör riktig paginerad CSV-export genom det autentiserade API:t i samma klocka som trafik, telemetri och workerprov. Slutprovet med 12 000 fordon gav tre exporter över sex sidor, 327 frysta rader, 1 000 ordinarie HTTP-anrop, 2 610 observationer och tre planjobb utan tapp. Två gränsöverskridande läsningar nekades. Ett tidigare kort försök slutförde exporterna men missade tre telemetriobservationer före deadline. Hela dygnsprofilen är öppen. [Kapacitetsjournal](capacity-verification.md)
+
+### Checkout-matchning för signerade riskhändelser
+
+Worker `d0ef63b` bygger på den driftsatta `0071758` och kräver rätt PaymentIntent och Stripe-läge innan Checkout-svaret får påverka en förskottsorder. Regressionen reproducerade att en annan order tidigare kunde spärras. Den avgränsade releasebasen passerade 134 riktade och 25 PostgreSQL-prov. CloudFormation-planerna ändrade enbart `Worker.Code.S3Key`. Båda stackarna nådde `UPDATE_COMPLETE` och den aktiva workerhashen matchade respektive verifierat arkiv.
+
+Sandbox gav status 200 för databas- och TLS-prov med återställd fixtur och för skrivskyddad Stripe-kontroll i testläge. I produktion verifierades aktiv worker, rätt live-läge och ett slutfört arbetspass utan fel i loggkontrollens tidsfönster. Commerce-readiness gav 200 i båda miljöerna. Denna release omfattade inga manuella betalningsanrop i produktion. Betalt v5- och förnyelseprov i Stripe-sandbox återstår.
