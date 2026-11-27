@@ -237,3 +237,15 @@ Laddrepo `810485d` rättar en kapplöpning vid fakturaleverans där en sen arbet
 AWS återläste båda betalningsarbetarna som aktiva på samma hash från `2497f3c`. Slutkredit, testavräkning och ångeråterbetalning är avstängda i båda miljöerna enligt respektive driftflagga. Sandbox är i testläge och produktionsarbetaren är i live-läge. Sandboxkandidaten `68a7eb6` bygger endast in avräkningsrättningen på den driftsatta källan. Den gav 83 godkända prov och paketets SHA-256 är `3932f00f6519248fcdea7857450bdcb8caa4df2ef51853b1afd5d02d8aa6db27`. Det paketerade provet bekräftade spärrarna för avstängt läge och live-läge. Aktivering kräver en disponibel Stripe-fixtur.
 
 Sandboxkandidaten `96e41f7` bygger mätåtkomsträttningen på den driftsatta Energy-källan `cb80c00`. Fjorton riktade prov och ett separat PostgreSQL 18.6-prov passerade. AWS-avläsningen visade friska Energy-processer som kör planerings-API och plankö i båda miljöerna. Sandbox gav readiness 200 och svarade 404 för simulatorrutten. Den provade simulatorvägen kräver därför egen aktivering och har en lokal källkandidat.
+
+### Kontroll av ansökningskvitto, kontoskapande och privat kommandoprov
+
+Integrerad webbkälla `219d02d` kräver ett giltigt databaskvitto före publikt svar och före start av mejlkön. Felaktiga kvitton ger korrelerat 502. Lokal produktions-Next verifierade nio ogiltiga former, legitim dubblett, databas- och transportkvot samt ogiltigt formulär. Den avgränsade webbreleasen är `207ecf5` på bas `8770c7d`. Skyddad preview `dpl_4JgNcKUpH28GXPtegFmpCoiMxv91` svarade 200. Produktion `dpl_82wdsuCDAGEGyzEDgv1NBAcCYKBj` kör samma 94 matchande källfiler på båda domänerna. Statistik gav 200, inskick från fel ursprung 403 och oinloggad cron 401. Det positiva ansöknings- och mejlprovet i värdmiljö återstår.
+
+Integrerad webbkälla `b3db647` håller kvar kontoskapandet och medlemskontrollen när kunden återvänder till fliken. Chromium reproducerade att bekräftelsen försvann på tidigare kod och passerade tolv scenarier efter rättningen. Den inloggade värdacceptansen återstår.
+
+Laddrepo `69374d1` kräver samma Stripe-återbetalnings-ID som det sparade kvittot vid slutavräkning. Provet reproducerade felet före rättningen. Kandidaten passerade 145 riktade prov och 17 prover för slutkredit mot isolerad PostgreSQL. Den kördes utan extern Stripe-betalning.
+
+Laddrepo `c500144` innehåller privat sandboxuppgift med valbart simulerat kommandoprov. PostgreSQL 18.6 verifierade exakt en start och ett stopp, 500 Wh efter återkommen mätåtkomst, 0 kW efter paus och oförändrade köposter för ett annat konto. Körningen städade de lokala testposterna. Den samordnade laddsviten gav 432 godkända prov och ett miljövillkorat hopp. Tio separata PostgreSQL-prov för den syntetiska operatörsmånaden passerade samma revision. En värdkörning behöver en disponibel sandboxsession och verifierad städning av de exakta testposterna.
+
+Skyddad preview `7439e3f` behålls för global utloggning. För kontoskapandet är `728db16` en separat kandidat. Den behöver sandbox-Commerce med stöd för `POST /v1/accounts` och disponibel ägaridentitet med verifierad städning.
