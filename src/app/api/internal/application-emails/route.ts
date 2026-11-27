@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { reportApplicationFailure, rpc, sendPendingEmails } from "@/domains/applications/server";
+import { ApplicationError, reportApplicationFailure, rpc, sendPendingEmails } from "@/domains/applications/server";
 
 export const maxDuration = 120;
 const headers = { "Cache-Control": "no-store" };
@@ -10,7 +10,10 @@ export async function GET(request: Request) {
   }
 
   try {
-    await rpc("cleanup");
+    const cleanup = await rpc<unknown>("cleanup");
+    if (!cleanup || typeof cleanup !== "object" || !("ok" in cleanup) || cleanup.ok !== true) {
+      throw new ApplicationError("INVALID_CLEANUP_RECEIPT", 502);
+    }
     const processed = await sendPendingEmails(5);
     console.info(JSON.stringify({ event: "applications.cron.completed", processed }));
     return NextResponse.json({ processed }, { headers });
