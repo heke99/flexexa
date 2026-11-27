@@ -9,7 +9,7 @@ import { capacityIdentity } from './capacity-identity.mjs';
 import { httpSamplesMeetThresholds, measureMixedReads } from './capacity-mixed-routes.mjs';
 import { capacityTimings } from './capacity-timings.mjs';
 import { capacityAdmission } from './capacity-admission.mjs';
-import { capacityLoadSchedule, enduranceSegments } from './capacity-load-schedule.mjs';
+import { capacityLoadSchedule, capacityTelemetrySchedule, enduranceReconnect, enduranceSegments } from './capacity-load-schedule.mjs';
 import { measureEndurancePlans } from './capacity-endurance-plans.mjs';
 import { prepareCapacityPlanLostAck } from './capacity-plan-worker-rehearsal.mjs';
 
@@ -81,15 +81,16 @@ test('24-hour preflight rejects the previously insufficient volume and short sam
   const budget = { walMiB: 512, temporaryMiB: 128, otherRelationsMiB: 256, parallelBuildMiB: 0, sampleStartingFreeMiB: 7_200 };
   const mib = 1_048_576;
   const forecast = projectEnduranceStorage(sample, 8_257 * mib, budget);
-  assert.equal(forecast.projectedRows, 20_094_003);
-  assert.equal(forecast.projectedRelationMiB, 7_800);
+  assert.equal(forecast.projectedRows, 20_106_003);
+  assert.equal(forecast.projectedRelationMiB, 7_805);
   assert.equal(forecast.nonTelemetryMiB, 1_245);
-  assert.equal(forecast.minimumRequiredMiB, 9_557);
-  assert.equal(forecast.shortfallMiB, 1_300);
+  assert.equal(forecast.minimumRequiredMiB, 9_562);
+  assert.equal(forecast.shortfallMiB, 1_305);
   assert.equal(forecast.fitsStorageBudget, false);
   assert.equal(projectEnduranceStorage(sample, 9_471 * mib, budget).fitsStorageBudget, false);
-  assert.equal(projectEnduranceStorage(sample, 9_557 * mib, budget).fitsStorageBudget, true);
-  const withBuild = projectEnduranceStorage(sample, 9_557 * mib, { ...budget, parallelBuildMiB: 512 });
+  assert.equal(projectEnduranceStorage(sample, 9_557 * mib, budget).fitsStorageBudget, false);
+  assert.equal(projectEnduranceStorage(sample, 9_562 * mib, budget).fitsStorageBudget, true);
+  const withBuild = projectEnduranceStorage(sample, 9_562 * mib, { ...budget, parallelBuildMiB: 512 });
   assert.equal(withBuild.nonTelemetryMiB, 1_757);
   assert.equal(withBuild.fitsStorageBudget, false);
   assert.throws(() => projectEnduranceStorage({ ...sample, phase: 'peak' }, 10_000 * mib, budget), /native endurance report/);
@@ -104,7 +105,7 @@ test('storage-stopped evidence calibrates storage and preserves all recorded los
   const budget = { walMiB: 512, temporaryMiB: 128, otherRelationsMiB: 256, parallelBuildMiB: 256, sampleStartingFreeMiB: 8_257 };
   const forecast = projectEnduranceStorage(sample, 8_257 * 1_048_576, budget);
   assert.equal(forecast.sampleStoppedForStorage, true);
-  assert.equal(forecast.minimumRequiredMiB, 9_813);
+  assert.equal(forecast.minimumRequiredMiB, 9_818);
   assert.equal(sample.telemetry.samples[0].dropped, 73);
   sample.telemetry.samples[0].dropped = 72;
   assert.throws(() => projectEnduranceStorage(sample, 8_257 * 1_048_576, budget), /account for scheduled observations/);
@@ -239,6 +240,34 @@ test('the contractual peak replaces normal traffic on one fixed endurance clock'
   assert.deepEqual(offsets[5_900], { phase: 'peak', offsetMs: 59_000 });
   assert.deepEqual(offsets[6_500], { phase: 'normal', offsetMs: 61_000 });
   assert.equal(offsets.at(-1).offsetMs, 62_990);
+});
+
+test('endurance reconnect adds all vehicles to the normal telemetry rate on the same clock', () => {
+  const full = enduranceSegments(86_400);
+  const fullReconnect = enduranceReconnect(full);
+  assert.deepEqual(fullReconnect, { startSeconds: 43_800, durationSeconds: 60, additionalEvents: 12_000 });
+  const fullSchedule = capacityTelemetrySchedule(full, fullReconnect);
+  assert.equal(fullSchedule.planned, 20_106_000);
+  assert.deepEqual(fullSchedule.windows.filter(window => window.minute === 731), [
+    { minute: 731, phase: 'normal', planned: 13_800 },
+    { minute: 731, phase: 'reconnect', planned: 12_000 },
+  ]);
+  assert.throws(() => enduranceReconnect(full, 1), /contractual reconnect/);
+  assert.throws(() => enduranceReconnect(enduranceSegments(5, 3, 1), 2), /must fit/);
+
+  const short = enduranceSegments(63, 58, 1);
+  const schedule = capacityTelemetrySchedule(short, enduranceReconnect(short, 2));
+  const events = [...schedule.events()];
+  assert.equal(events.length, 63 * 230 + 370 + 400);
+  assert.ok(events.every((event, index) => index === 0 || event.offsetMs >= events[index - 1].offsetMs));
+  const bursts = events.filter(event => event.phase === 'reconnect');
+  assert.equal(bursts.length, 400);
+  assert.equal(bursts[0].offsetMs, 59_000);
+  assert.equal(bursts.at(-1).offsetMs, 60_995);
+  const admission = capacityAdmission(1, schedule.windows);
+  for (const event of events) admission.record(event.offsetMs, 0, 1, false, event.phase);
+  assert.deepEqual(admission.summary().admissionByPhase.reconnect,
+    { planned: 400, scheduled: 400, admitted: 0, finished: 0, dropped: 400, unreached: 0 });
 });
 
 test('mixed admission keeps absolute minutes, phase drops, and unreached work after the deadline', () => {

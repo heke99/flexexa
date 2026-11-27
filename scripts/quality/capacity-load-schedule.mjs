@@ -54,3 +54,54 @@ export function capacityLoadSchedule(segments, rateField) {
     },
   };
 }
+
+export function enduranceReconnect(segments, seconds) {
+  const duration = segments.at(-1).startSeconds + segments.at(-1).durationSeconds;
+  const full = duration === profile.load.enduranceSeconds;
+  const reconnect = profile.load.reconnect;
+  assert.ok(!full || seconds === undefined, 'The full endurance run uses the contractual reconnect duration');
+  if (seconds === undefined && !full) return null;
+  const durationSeconds = full ? reconnect.durationSeconds : seconds;
+  const peak = segments.find(segment => segment.phase === 'peak');
+  const startSeconds = peak ? peak.startSeconds + peak.durationSeconds : 1;
+  assert.ok(Number.isInteger(durationSeconds) && durationSeconds > 0
+    && durationSeconds <= reconnect.durationSeconds && startSeconds + durationSeconds <= duration,
+  'Endurance reconnect must fit after the peak or after the first normal second');
+  return { startSeconds, durationSeconds,
+    additionalEvents: durationSeconds * reconnect.additionalEvents / reconnect.durationSeconds };
+}
+
+export function capacityTelemetrySchedule(segments, reconnect) {
+  const base = capacityLoadSchedule(segments, 'telemetryEventsPerSecond');
+  if (!reconnect) return base;
+  const { startSeconds, durationSeconds, additionalEvents } = reconnect;
+  const rate = additionalEvents / durationSeconds;
+  const end = startSeconds + durationSeconds;
+  const windows = [...base.windows];
+  for (let start = startSeconds; start < end;) {
+    const minute = Math.floor(start / 60) + 1;
+    const stop = Math.min(end, minute * 60);
+    windows.push({ minute, phase: 'reconnect', planned: (stop - start) * rate });
+    start = stop;
+  }
+  windows.sort((a, b) => a.minute - b.minute);
+  return {
+    planned: base.planned + additionalEvents,
+    windows,
+    *events() {
+      let index = 0;
+      const offset = () => startSeconds * 1_000 + index * 1_000 / rate;
+      for (const event of base.events()) {
+        while (index < additionalEvents && offset() < event.offsetMs) {
+          yield { phase: 'reconnect', offsetMs: offset() };
+          index += 1;
+        }
+        yield event;
+      }
+      while (index < additionalEvents) {
+        yield { phase: 'reconnect', offsetMs: offset() };
+        index += 1;
+      }
+    },
+  };
+}

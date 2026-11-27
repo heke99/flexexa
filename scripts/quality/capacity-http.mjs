@@ -16,7 +16,7 @@ import { capacityHttpProbe } from './capacity-http-profile.mjs';
 import { capacityPeakTimeline } from './capacity-peak-timeline.mjs';
 import { prepareCapacityPlanLostAck } from './capacity-plan-worker-rehearsal.mjs';
 import { capacityIdentity } from './capacity-identity.mjs';
-import { capacityLoadSchedule, enduranceSegments } from './capacity-load-schedule.mjs';
+import { capacityLoadSchedule, capacityTelemetrySchedule, enduranceReconnect, enduranceSegments } from './capacity-load-schedule.mjs';
 import { grantMixedPartnerScope, httpSamplesMeetThresholds, measureMixedReads, seedMixedRoutes } from './capacity-mixed-routes.mjs';
 import { profile, vehicleRows } from './capacity-profile.mjs';
 import { seedRoamingCosts } from './capacity-roaming-routes.mjs';
@@ -46,6 +46,7 @@ const { values } = parseArgs({ options: {
   'endurance-seconds': { type: 'string' },
   'endurance-peak-start-seconds': { type: 'string' },
   'endurance-peak-seconds': { type: 'string' },
+  'endurance-reconnect-seconds': { type: 'string' },
   'endurance-plan-interval-seconds': { type: 'string' },
   'endurance-plan-lost-ack': { type: 'boolean' },
   'fixture-token-seconds': { type: 'string' },
@@ -87,9 +88,10 @@ const endurancePlanInterval = values['endurance-plan-interval-seconds'] === unde
 const tokenLifetime = Number(values['fixture-token-seconds'] ?? '3600');
 const peakPlacement = values['endurance-peak-start-seconds'];
 const peakDuration = values['endurance-peak-seconds'];
+const reconnectDuration = values['endurance-reconnect-seconds'];
 assert.ok(endurance || (values['endurance-seconds'] === undefined && values['fixture-token-seconds'] === undefined
-    && peakPlacement === undefined && peakDuration === undefined),
-  'Endurance duration, peak and fixture token options require --phase endurance');
+    && peakPlacement === undefined && peakDuration === undefined && reconnectDuration === undefined),
+  'Endurance duration, peak, reconnect and fixture token options require --phase endurance');
 assert.ok(endurancePlanInterval === null || (endurance && Number.isInteger(endurancePlanInterval)
   && endurancePlanInterval >= 3 && endurancePlanInterval <= enduranceSeconds),
   '--endurance-plan-interval-seconds requires --phase endurance and an integer from 3 to the duration of the phase');
@@ -107,6 +109,9 @@ assert.ok((peakPlacement === undefined || peakPlacement.trim()) && (peakDuration
 const enduranceLoad = endurance ? enduranceSegments(enduranceSeconds,
   peakPlacement === undefined ? undefined : Number(peakPlacement),
   peakDuration === undefined ? undefined : Number(peakDuration)) : null;
+const reconnectLoad = endurance ? enduranceReconnect(enduranceLoad,
+  reconnectDuration === undefined ? undefined : Number(reconnectDuration)) : null;
+assert.ok(!reconnectLoad || !values['skip-reconnect'], 'Endurance reconnect cannot be skipped when scheduled');
 const mixedEndurance = enduranceLoad?.some(segment => segment.phase === 'peak');
 const scratchDir = resolve(values['scratch-dir'] ?? tmpdir());
 const storageSample = values['storage-sample'], storageBudget = values['storage-budget'];
@@ -639,12 +644,13 @@ async function scenario(cluster, name) {
         ? await prepareCapacityPlanLostAck({ pool, checkout, python: values.python }) : undefined;
       const guard = await enduranceStorageGuard(scratchDir, { observeAfterAbort: true });
       enduranceEvidence = { startingFreeMiB, ...(storagePlan ? { storagePlan } : {}),
+        ...(reconnectLoad ? { reconnect: reconnectLoad } : {}),
         segments: enduranceLoad.map(segment => ({ ...segment,
           apiRequestsPerSecond: profile.load[segment.phase].apiRequestsPerSecond,
           telemetryEventsPerSecond: profile.load[segment.phase].telemetryEventsPerSecond,
         })) };
       const httpSchedule = mixedEndurance ? capacityLoadSchedule(enduranceLoad, 'apiRequestsPerSecond') : undefined;
-      const telemetrySchedule = mixedEndurance ? capacityLoadSchedule(enduranceLoad, 'telemetryEventsPerSecond') : undefined;
+      const telemetrySchedule = mixedEndurance || reconnectLoad ? capacityTelemetrySchedule(enduranceLoad, reconnectLoad) : undefined;
       const options = { bounded: true, signal: guard.signal, started: performance.now(), startedAt: Date.now() };
       try {
         let result;

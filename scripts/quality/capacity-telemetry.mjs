@@ -150,10 +150,11 @@ export function telemetryFixture({ EnergyService, storeEnergyShadow, simulatedEn
 
   function* mixedEvents(schedule) {
     let index = 0;
+    let reconnect = 0;
     for (const event of schedule.events()) {
-      const target = assets[index * 7_919 % assets.length];
+      const position = event.phase === 'reconnect' ? reconnect++ : index++;
+      const target = assets[position * 7_919 % assets.length];
       yield { ...event, target, source: event.phase + '_observation', version: nextVersion++ };
-      index += 1;
     }
   }
 
