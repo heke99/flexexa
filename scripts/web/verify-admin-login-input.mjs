@@ -9,12 +9,16 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const owner = "admin@example.invalid";
 const testPassword = "old-pass";
-const tokenHash = "ae".repeat(32);
+const tokenHash = "ae".repeat(28);
 const token = "fixture.login.session";
+const privateDetail = "private-upstream-auth-receipt";
 const actions = [];
 const failures = [];
+let sessionReceipt = { access_token: token, expires_in: 120 };
+let linkReceipt = { email: owner, token_hash: tokenHash };
 const fixture = createServer(async (request, response) => {
  const reply = (result, status = 200) => response.writeHead(status, {"Content-Type":"application/json"}).end(JSON.stringify(result));
+ const receipt = result => result === privateDetail ? response.writeHead(200).end(result) : reply(result);
  try {
   const parts = [];
   for await (const chunk of request) parts.push(chunk);
@@ -23,12 +27,12 @@ const fixture = createServer(async (request, response) => {
   if (request.url === "/auth/v1/token?grant_type=password") {
    actions.push("password");
    assert.deepEqual(input, {email:owner,password:testPassword});
-   return reply({access_token:token,expires_in:120});
+   return receipt(sessionReceipt);
   }
   if (request.url === "/auth/v1/verify") {
    actions.push("token");
    assert.deepEqual(input, {token_hash:tokenHash,type:"email"});
-   return reply({access_token:token,expires_in:120});
+   return receipt(sessionReceipt);
   }
   if (request.url === "/functions/v1/flexexa-applications") {
    assert.equal(request.headers.authorization, "Bearer " + token);
@@ -39,7 +43,7 @@ const fixture = createServer(async (request, response) => {
   if (request.url === "/functions/v1/flexexa-owner-auth") {
    actions.push("link");
    assert.equal(input.email, owner);
-   return reply({email:owner,token_hash:tokenHash});
+   return receipt(linkReceipt);
   }
   assert.equal(request.url, "/fixture-resend");
   actions.push("mail");
@@ -79,11 +83,13 @@ const base = "http://127.0.0.1:" + port;
 const localOrigin = "http://localhost:" + port;
 const secureOrigin = "https://localhost:" + port;
 const child = spawn(process.execPath,[resolve("node_modules/next/dist/bin/next"),"start","--hostname","127.0.0.1","--port",String(port)],{
- stdio:"ignore",
+ stdio:["ignore", "pipe", "pipe"],
  env:{...process.env,NODE_OPTIONS:`--require=${preload}`,NEXT_TELEMETRY_DISABLED:"1",
   FIXTURE_SUPABASE_URL:fixtureUrl,FLEXEXA_SUPABASE_URL:fixtureUrl,FLEXEXA_SUPABASE_KEY:"fixture",
   FLEXEXA_WAITLIST_SECRET:"fixture",FLEXEXA_ADMIN_EMAIL:owner,FLEXEXA_ADMIN_ORIGIN:secureOrigin,RESEND_API_KEY:"fixture"},
 });
+let logs = "";
+for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", chunk => { logs += chunk; });
 
 async function post(status, body, options = {}) {
  const response = await fetch(base + "/api/admin/session", {
@@ -96,6 +102,17 @@ async function post(status, body, options = {}) {
  assert.equal(response.status, status, JSON.stringify(result));
  assert.match(response.headers.get("cache-control") ?? "", /\bno-store\b/);
  return {response,result};
+}
+
+async function rejectReceipt(body, action, options) {
+ const before = actions.length;
+ const {response,result} = await post(502, JSON.stringify(body), options);
+ assert.equal(response.headers.get("set-cookie"), null);
+ assert.match(result.requestId, /^[0-9a-f-]{36}$/);
+ assert.deepEqual(result,{error:"Inloggningstjänsten är tillfälligt otillgänglig.",requestId:result.requestId});
+ assert.deepEqual(actions.slice(before), [action]);
+ for (let attempt = 0; attempt < 40 && !logs.includes(result.requestId); attempt++) await delay(25);
+ assert.ok(logs.includes(JSON.stringify({event:"applications.failure", action:"admin_login", code:"INVALID_AUTH_RESPONSE", requestId:result.requestId})));
 }
 
 try {
@@ -127,15 +144,32 @@ try {
   {headers:{"Content-Type":"Application/JSON; Charset=UTF-8"}});
  assert.deepEqual(result,{ok:true});
  assert.match(login.headers.get("set-cookie") ?? "",/^flexexa_admin=.*HttpOnly/);
- await post(200,JSON.stringify({token_hash:tokenHash}));
+ assert.match(login.headers.get("set-cookie") ?? "",/Max-Age=120\b/);
+ sessionReceipt = { access_token: token, expires_in: 7200 };
+ const confirmed = await post(200,JSON.stringify({token_hash:tokenHash}));
+ assert.match(confirmed.response.headers.get("set-cookie") ?? "",/Max-Age=3600\b/);
  const neutral=await post(200,JSON.stringify({email:"other@example.invalid",password:""}));
  assert.equal(neutral.result.message,"Om adressen är behörig skickas en inloggningslänk.");
  assert.deepEqual(actions,["password","owner_login","admin_list","token","owner_login","admin_list"]);
- const link=await post(200, JSON.stringify({email:owner,password:""}),
-  {headers:{Origin:secureOrigin,"x-forwarded-proto":"https"}});
+ const linkOptions = {headers:{Origin:secureOrigin,"x-forwarded-proto":"https"}};
+ const linkRequest = {email:owner,password:""};
+ const link=await post(200, JSON.stringify(linkRequest), linkOptions);
  assert.match(link.result.message,/inloggningslänk har skickats/i);
  assert.deepEqual(actions.slice(-2),["link","mail"]);
- console.log("Admin login production HTTP: invalid/mixed/oversize requests reach no dependency; password, token and emailed-link modes pass.");
+ for (const invalid of [privateDetail, null, [], {}, {access_token:"bad",expires_in:120},
+  ...["120", 0, -1, 1.5, null].map(expires_in => ({access_token:token,expires_in}))]) {
+  sessionReceipt = invalid;
+  await rejectReceipt(pass, "password");
+ }
+ sessionReceipt = {access_token: token};
+ await rejectReceipt({token_hash:tokenHash}, "token");
+ for (const invalid of [privateDetail, [], {email:owner,token_hash:"z".repeat(64)},
+  {email:owner,token_hash:"a".repeat(129)}, {email:owner,token_hash:null}, {email:"different@example.invalid",token_hash:tokenHash}]) {
+  linkReceipt = invalid;
+  await rejectReceipt(linkRequest, "link", linkOptions);
+ }
+ for (const value of [privateDetail, owner, testPassword, token, tokenHash]) assert.ok(!logs.includes(value));
+ console.log("Admin login production HTTP: bounded input; valid password, token and emailed-link modes; invalid receipts yield safe 502 before cookie, RPC or email.");
 } finally {
  if(child.exitCode===null&&child.signalCode===null){const stopped=once(child,"exit");child.kill();await stopped;}
  await new Promise(done=>{fixture.close(done);fixture.closeAllConnections();});

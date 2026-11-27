@@ -3,7 +3,7 @@ import {NextResponse} from "next/server";
 import {adminCookieOptions,adminInventoryCookie} from "@/domains/applications/admin-mfa";
 import {randomUUID} from "node:crypto";
 import {JsonRequestError,readBoundedJson} from "@/lib/bounded-json-request";
-import {settings,adminRpc,validOrigin,ApplicationError,reportApplicationFailure,limitedApplicationResponse} from "@/domains/applications/server";
+import {settings,adminRpc,isAdminAccessToken,validOrigin,ApplicationError,reportApplicationFailure,limitedApplicationResponse} from "@/domains/applications/server";
 export const maxDuration=60;
 
 async function requestAdminDependency(url: string, init: RequestInit, dependency: "AUTH" | "OWNER_LINK" | "EMAIL_PROVIDER") {
@@ -20,12 +20,24 @@ async function requestAdminDependency(url: string, init: RequestInit, dependency
 const loginHeaders = { "Cache-Control": "private, no-store" };
 type LoginInput = {mode:"token"; tokenHash:string} | {mode:"password"; email:string; password:string} | {mode:"link"; email:string};
 
+function isOwnerLinkToken(value: unknown): value is string {
+ return typeof value === "string" && /^[a-f0-9]{40,128}$/i.test(value);
+}
+
+async function readAuthReceipt(response: Response): Promise<Record<string, unknown>> {
+ const body: unknown = await response.json().catch(() => null);
+ if (!body || typeof body !== "object" || Array.isArray(body)) {
+  throw new ApplicationError("INVALID_AUTH_RESPONSE", 502);
+ }
+ return body as Record<string, unknown>;
+}
+
 function loginInput(body: unknown): LoginInput | null {
  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
  const {email, password, token_hash: token} = body as Record<string, unknown>;
  if (password != null && (typeof password !== "string" || password.length > 128)) return null;
  if (token != null && token !== "") {
-  if (password || typeof token !== "string" || !/^[a-f0-9]{40,128}$/i.test(token)) return null;
+  if (password || !isOwnerLinkToken(token)) return null;
   return {mode:"token",tokenHash:token};
  }
  if (typeof email !== "string") return null;
@@ -48,10 +60,17 @@ export async function POST(request:Request){
    const verified=await requestAdminDependency(c.url+path,{method:"POST",headers:{apikey:c.key,"Content-Type":"application/json"},body:JSON.stringify(credentials),cache:"no-store",signal:AbortSignal.timeout(15000)}, "AUTH");
    if(verified.status===429)throw limitedApplicationResponse(verified);
    if(!verified.ok)throw new ApplicationError(verified.status>=500?"AUTH_UNAVAILABLE":"UNAUTHENTICATED",verified.status>=500?503:401);
-   const session=await verified.json();
-   if(typeof session.access_token!=="string")throw new ApplicationError("INVALID_AUTH_RESPONSE",502);
-   await adminRpc("owner_login",session.access_token);await adminRpc("admin_list",session.access_token,{page:0});
-   const response=NextResponse.json({ok:true},{headers:loginHeaders});response.cookies.set("flexexa_admin",session.access_token,{httpOnly:true,secure:true,sameSite:"strict",path:"/api/admin",maxAge:Math.min(session.expires_in||3600,3600)});return response;
+   const { access_token: token, expires_in: lifetime } = await readAuthReceipt(verified);
+   if (!isAdminAccessToken(token) || typeof lifetime !== "number" || !Number.isSafeInteger(lifetime) || lifetime < 1) {
+    throw new ApplicationError("INVALID_AUTH_RESPONSE", 502);
+   }
+   await adminRpc("owner_login", token);
+   await adminRpc("admin_list", token, { page: 0 });
+   const response = NextResponse.json({ ok: true }, { headers: loginHeaders });
+   response.cookies.set("flexexa_admin", token, {
+    httpOnly: true, secure: true, sameSite: "strict", path: "/api/admin", maxAge: Math.min(lifetime, 3600),
+   });
+   return response;
   }
   const {email}=input;
   const configuredEmail=process.env.FLEXEXA_ADMIN_EMAIL?.trim().toLowerCase();
@@ -67,8 +86,9 @@ export async function POST(request:Request){
   const generated=await requestAdminDependency(c.url+"/functions/v1/flexexa-owner-auth",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({secret:c.secret,email}),cache:"no-store",signal:AbortSignal.timeout(20000)}, "OWNER_LINK");
   if(generated.status===429)throw limitedApplicationResponse(generated);
   if(!generated.ok)throw new ApplicationError("OWNER_LINK_UNAVAILABLE",503);
-  const data=await generated.json();if(typeof data.token_hash!=="string"||data.email!==email)throw new ApplicationError("INVALID_AUTH_RESPONSE",502);
-  returnUrl.hash=new URLSearchParams({token_hash:data.token_hash}).toString();
+  const { token_hash: tokenHash, email: linkedEmail } = await readAuthReceipt(generated);
+  if (!isOwnerLinkToken(tokenHash) || linkedEmail !== email) throw new ApplicationError("INVALID_AUTH_RESPONSE", 502);
+  returnUrl.hash = new URLSearchParams({ token_hash: tokenHash }).toString();
   const sent=await requestAdminDependency("https://api.resend.com/emails",{method:"POST",headers:{Authorization:`Bearer ${mailKey}`,"Content-Type":"application/json","Idempotency-Key":`flexexa-owner-${randomUUID()}`},body:JSON.stringify({from:"Flexexa via Trafexa Nordic <info@trafexa.com>",to:[email],reply_to:"info@flexexa.com",subject:"Logga in som superadmin på Flexexa",text:`Öppna länken och välj Bekräfta inloggning:\n\n${returnUrl.href}\n\nLänken är personlig, gäller en gång och slutar gälla efter en timme. Dela den inte. Begär en ny länk om den har gått ut.\n\nFlexexa / Trafexa Nordic AB`}),signal:AbortSignal.timeout(15000)}, "EMAIL_PROVIDER");
   if(sent.status===429)throw limitedApplicationResponse(sent);
   if(!sent.ok)throw new ApplicationError("EMAIL_PROVIDER_ERROR",503);
