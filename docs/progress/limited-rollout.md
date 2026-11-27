@@ -207,3 +207,5 @@ Webbversion `e449fc8` kör på `dpl_FP57kfu1bkvJyrHXt8RMn878AEXD` för båda pro
 ### Vanlig utloggning i två webbläsarsessioner
 
 Den 27 november verifierades lokal utloggning på den skyddade Commerce-förhandsversionen `8f04fda` med ett disponibelt konto i `flexexa-dev`. Supabase visade två aktiva sessioner efter separata inloggningar och en efter att användaren valde **Logga ut** i det ena fönstret. Det separata Commerce-provet för **Logga ut alla** återstår.
+
+Den separata skyddade provversionen `14955d3` har en uttryckligt bekräftad åtgärd för **Logga ut alla**, begränsad till Commerce-sandboxen. Lokalt passerade 139 tester och ett Chromium-prov med tre isolerade sessioner. Vercel `dpl_CaSzvqPT7urQmwwao8L6jsR8SRF7` matchade 97 källfiler och levererade inloggningsvyn med provflaggan aktiv. Värdprovet återstår. [Skyddad provversion](https://flexexa-18spu9xms-div3rsa.vercel.app/app/konto/oversikt)
