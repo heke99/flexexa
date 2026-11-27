@@ -353,6 +353,7 @@ node scripts/quality/capacity-http.mjs \
   --scratch-dir /path/to/scratch --scenario concentrated --phase endurance --endurance-seconds 86400 \
   --storage-sample /path/to/endurance.jsonl --storage-budget /path/to/storage-budget.json \
   --endurance-plan-interval-seconds 60 --endurance-report-interval-seconds 60 --fixture-token-seconds 15 \
+  --endurance-operator-cdr-interval-seconds 60 \
   --endurance-plan-lost-ack --endurance-plan-lease-takeover \
   --telemetry --metered-observations --mixed-routes --roaming-cost-routes --split-pools
 ```
@@ -365,7 +366,11 @@ Dygnsprofilen ersätter normal trafik med 600 sekunders topplast från sekund 43
 
 Dygnsfasen lägger 12 000 återanslutningsobservationer ovanpå normal telemetri under de 60 sekunderna efter toppen. HTTP fortsätter med normal takt, och telemetrin använder samma klocka för ordinarie trafik och återanslutning. Markören `endurance.reconnect` anger start, längd och planerat antal. `admissionByPhase.reconnect` och `committedBySource.reconnect_observation` redovisar återanslutningen separat. Ett kort prov kan välja `--endurance-reconnect-seconds` för en kortare period med samma tillskott på 200 observationer per sekund.
 
-Tillsammans med de tre telemetriförkontrollerna prognostiserar samma kalibrering 20 106 003 historikrader, 7 805 MiB för telemetritabell och index samt minst 9 562 MiB för testvolymen. Stoppreserven och övriga budgetposter är oförändrade. Operatörswebhooks och ekonomijobb ingår fortsatt i separata verifieringssteg.
+Tillsammans med de tre telemetriförkontrollerna prognostiserar samma kalibrering 20 106 003 historikrader, 7 805 MiB för telemetritabell och index samt minst 9 562 MiB för testvolymen. Stoppreserven och övriga budgetposter är oförändrade.
+
+`--endurance-operator-cdr-interval-seconds` kör den ordinarie arbetarimporten för syntetiska operatörsposter på samma klocka som HTTP, telemetri, planjobb och rapporter. Varje intervall sparar ett original och en rättning, återspelar den försenade originalleveransen och avvisar konflikter för konto, innehåll och version. Sista läsningen stämmer av radantal, aktuella versioner, historik, Wh och signerade belopp per konto. `endurance.operatorCdrWorkload` innehåller schemaläggning, kvittenser, avvisningar och avstämning. Ett fel eller uteblivet intervall ger exitkod 2. Detta är tjänstens CDR-import från granskat underlag. En verklig operatörs webhookleverans kräver en verifierad operatörsadapter och dess transportkontrakt. Finansiella debiterings- och kreditjobb provas separat.
+
+Ett åttasekunders PostgreSQL-prov med laddrevision `665b1d8` och 12 000 fördelade fordon stämde av tre CDR på tre konton, sex sparade versioner, tre idempotenta återspelningar och nio avvisningar. De aktuella versionerna summerade till 15 153 Wh och 666 öre exklusive moms. Samma prov slutförde 1 000 ordinarie HTTP-anrop, 2 610 telemetriobservationer, tre planjobb och tre CSV-rapporter. Alla 24 riktade tester passerade.
 
 Ett femsekunders lokalt prov på `5c0a3c0` med 12 000 fördelade fordon körde fyra sekunders normaltrafik och en sekund topp. Två av de normala sekunderna innehöll återanslutning. Samtliga 700 HTTP-anrop och 1 920 observationer stämdes av. Det inkluderade 400 återanslutningsobservationer utan tapp, ej nått köbeslut eller skrivfel. Samtliga 1 923 historikrader stämdes av inklusive förkontroller. 21 riktade prov passerade. Körningen täckte den förkortade återanslutningen med samma tilläggstakt.
 

@@ -12,9 +12,32 @@ import { capacityAdmission } from './capacity-admission.mjs';
 import { capacityLoadSchedule, capacityTelemetrySchedule, enduranceReconnect, enduranceSegments } from './capacity-load-schedule.mjs';
 import { measureEndurancePlans } from './capacity-endurance-plans.mjs';
 import { measureEnduranceReports } from './capacity-endurance-reports.mjs';
+import { measureEnduranceOperatorCdr } from './capacity-endurance-operator-cdr.mjs';
 import { prepareCapacityPlanWorkerRehearsals } from './capacity-plan-worker-rehearsal.mjs';
 
 const unpack = token => JSON.parse(Buffer.from(token.split('.')[1], 'base64url'));
+
+test('successful operator CDR receipts do not pass without matching durable revisions', async () => {
+  let calls = 0;
+  const errors = ['CHARGING_EVIDENCE_ACCOUNT_CONFLICT', 'CHARGING_EVIDENCE_PAYLOAD_CONFLICT',
+    'CHARGING_EVIDENCE_REVISION_CONFLICT'];
+  const result = await measureEnduranceOperatorCdr({
+    signal: new AbortController().signal, started: performance.now(), durationSeconds: 1, intervalSeconds: 1,
+    accountIds: ['billing-account'], foreignAccountId: 'foreign-account',
+    importChargingEvidence: async () => {
+      calls += 1;
+      if (calls > 3) throw Error(errors[calls - 4]);
+      return { evidenceId: 'fixture', revision: calls === 2 ? 2 : 1, currentRevision: calls === 1 ? 1 : 2,
+        replayed: calls === 3 };
+    },
+    db: { transaction: async role => { assert.equal(role, 'worker'); return { rows: [] }; } },
+  });
+  assert.equal(calls, 6);
+  assert.equal(result.completed, 1);
+  assert.equal(result.rejected, 3);
+  assert.equal(result.reconciled, false);
+  assert.equal(result.allImportsCompleted, false);
+});
 
 test('a report with valid totals and altered frozen row provenance fails the endurance gate', async () => {
   const period = { month: '2026-10', currency: 'SEK', documentCount: '1', publicEnergyWh: '1500',
