@@ -249,3 +249,19 @@ Laddrepo `69374d1` kräver samma Stripe-återbetalnings-ID som det sparade kvitt
 Laddrepo `c500144` innehåller privat sandboxuppgift med valbart simulerat kommandoprov. PostgreSQL 18.6 verifierade exakt en start och ett stopp, 500 Wh efter återkommen mätåtkomst, 0 kW efter paus och oförändrade köposter för ett annat konto. Körningen städade de lokala testposterna. Den samordnade laddsviten gav 432 godkända prov och ett miljövillkorat hopp. Tio separata PostgreSQL-prov för den syntetiska operatörsmånaden passerade samma revision. En värdkörning behöver en disponibel sandboxsession och verifierad städning av de exakta testposterna.
 
 Skyddad preview `7439e3f` behålls för global utloggning. För kontoskapandet är `728db16` en separat kandidat. Den behöver sandbox-Commerce med stöd för `POST /v1/accounts` och disponibel ägaridentitet med verifierad städning.
+
+### Produktionsverifiering av bytegräns och testmejlmigrering
+
+Webb `88b4969` begränsar ansökningskroppen till 8 192 faktiska byte. Lokalt produktionsbygge provade strömmad uppladdning, exakt gräns, ogiltig JSON och svar utan anrop till databasen. Skyddad preview `dpl_B9Ep7UekPep4B7vLoxha4UuGixEm` och produktion `dpl_E5Qiw3fCJtpkUbYDwARum9hSDGLQ` matchade alla 94 källfiler. Produktionsreleasen serverades på båda domänerna. Statistik gav 200 och för stort formulär 413.
+
+Supabase journalförde simulatoradressens migration som `20261127090202`. Funktionskroppens MD5 `7bc9e4c8da1247f8ca1a751553ccfd2a` matchade lokal källa. Endast tjänsterollen fick exekvera funktionen bland de avlästa rollerna. Previewns statistik gav 503 och inställningarna för databas, kö och mejl är tillagda enbart för produktion. Positivt märkt ansöknings- och mejlprov väntar på motsvarande previewkonfiguration.
+
+Två lokala webbprocesser på `7ca10ba` delade samma Valkey-kvot genom direktläge och signerad brygga. Åtta av 56 anrop tilläts, de övriga gav 429 med `no-store` och `Retry-After`. Samtidiga läsningar gav ett statistikanrop till databasen. Återstående värdprov kräver den avsedda delade kvottjänsten.
+
+Kontokandidat `7a2bbec` passerade 143 tester, tolv Chromium-scenarier och lokal Next mot exakt sandbox-Commerce `0654bf8` och PostgreSQL. Två samtidiga kontoanrop gav samma konto-ID och exakt ett ägarskap. Efter bytegränsreleasen fördes kandidaten fram till `63cb5ad`. Vercel svarade `INVALID_ARGUMENT` på ny grenbunden previewkonfiguration och återläsning visade inga tillagda värden. Kandidaten väntar på skyddad preview med avsedda inställningar och disponibel identifierad kund.
+
+Laddrepo `5c0a3c0` bevarar ångerärendets sparade återbetalningskvitto när Stripe returnerar ett annat ID. Arbetaren går till manuell avstämning utan ny återbetalning. Kandidaten passerade 26 PostgreSQL-prov och 145 riktade prov. Den berörda körvägen är avstängd i drift.
+
+Privat kommandokandidat `edbaa4e` bygger på den driftsatta Energy-källan. Källarkivet skiljer endast i fyra runtimefiler och releasemanifestet. 23 fokuserade prov och två PostgreSQL-prov i sandboxnamnrymden passerade. Exakta testposter lästes tillbaka och noll kvarstod efter lokal städning. Värdkörning kräver en disponibel bekräftad identitet och avgränsad behörighet för städningen.
+
+Kapacitetsrevision `09287f4` kör återanslutningsvågen i samma klocka som normal trafik och topp. Den reviderade volymförkontrollen kräver 9 562 MiB inklusive samma stoppreserv. Femsekundersprovet med 12 000 fordon stämde av 700 HTTP-anrop och 1 920 telemetriobservationer utan tapp. Samtliga 21 riktade prov passerade. Ingen tillgänglig skrivbar volym räcker för dygnsprovet. [Kapacitetsjournal](capacity-verification.md)
