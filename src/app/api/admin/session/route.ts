@@ -2,7 +2,7 @@ import {cookies} from "next/headers";
 import {NextResponse} from "next/server";
 import {randomUUID} from "node:crypto";
 import {JsonRequestError,readBoundedJson} from "@/lib/bounded-json-request";
-import {settings,adminRpc,isAdminAccessToken,validOrigin,ApplicationError,reportApplicationFailure,limitedApplicationResponse} from "@/domains/applications/server";
+import {settings,adminRpc,isAdminAccessToken,validOrigin,ApplicationError,reportApplicationFailure,limitedApplicationResponse,readEmailReceipt} from "@/domains/applications/server";
 export const maxDuration=60;
 
 async function requestAdminDependency(url: string, init: RequestInit, dependency: "AUTH" | "OWNER_LINK" | "EMAIL_PROVIDER") {
@@ -91,6 +91,7 @@ export async function POST(request:Request){
   const sent=await requestAdminDependency("https://api.resend.com/emails",{method:"POST",headers:{Authorization:`Bearer ${mailKey}`,"Content-Type":"application/json","Idempotency-Key":`flexexa-owner-${randomUUID()}`},body:JSON.stringify({from:"Flexexa via Trafexa Nordic <info@trafexa.com>",to:[email],reply_to:"info@flexexa.com",subject:"Logga in som superadmin på Flexexa",text:`Öppna länken och välj Bekräfta inloggning:\n\n${returnUrl.href}\n\nLänken är personlig, gäller en gång och slutar gälla efter en timme. Dela den inte. Begär en ny länk om den har gått ut.\n\nFlexexa / Trafexa Nordic AB`}),signal:AbortSignal.timeout(15000)}, "EMAIL_PROVIDER");
   if(sent.status===429)throw limitedApplicationResponse(sent);
   if(!sent.ok)throw new ApplicationError("EMAIL_PROVIDER_ERROR",503);
+  await readEmailReceipt(sent);
   return NextResponse.json({message:"En inloggningslänk har skickats. Kontrollera även skräpposten."},{headers:loginHeaders});
  }catch(error){
   if(error instanceof JsonRequestError)return NextResponse.json({error:error.message},{status:error.status,headers:loginHeaders});
