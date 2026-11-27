@@ -305,3 +305,19 @@ Worker `d0ef63b` bygger på den driftsatta `0071758` och kräver rätt PaymentIn
 Sandbox gav status 200 för databas- och TLS-prov med återställd fixtur och för skrivskyddad Stripe-kontroll i testläge. I produktion verifierades aktiv worker, rätt live-läge och ett slutfört arbetspass utan fel i loggkontrollens tidsfönster. Commerce-readiness gav 200 i båda miljöerna. Denna release omfattade inga manuella betalningsanrop i produktion. Betalt v5- och förnyelseprov i Stripe-sandbox återstår.
 
 Kontopreview `9ad8313` rättar produktbegäran som avbröts vid återgång till fliken. Begäran och den bekräftande produktläsningen får slutföras. Resultatet visas efter kontroll av aktuellt medlemskap och roll. Tolv Chromium-scenarier passerade, inklusive rollåterkallelse under begäran. Integrationsrevision `5dbf8b8` gav 163 godkända webbprov och ett miljövillkorat hopp. Skyddad preview `dpl_FpZgoLSjKDJB5WAe9smvQq3Ff2sK` matchade samtliga 99 källfiler och gav 200 med avsedd sandboxadress. Det inloggade tvåsessionsprovet och disponibel identitetsstädning återstår.
+
+### Stängning av lokala databastester
+
+Standardkörningen av `npm run test:native` rapporterade ett filfel efter att samtliga 29 fall passerat. Samma testfil mot en egen loopbackdatabas gav 29 av 29. Laddrepo `d16c303` återanvänder poolhjälpen som väntar tills samtliga PostgreSQL-klienter stängt anslutningarna. Efter ändringen passerade tre raka körningar av standardkommandot med 29 prov per körning. Det separata auditprovet på PostgreSQL 18.6 gav fyra godkända prov.
+
+### Mobilens sandboxbundlar och CDR under blandad last
+
+Mobilträdet i laddrepo `665b1d8` matchar det tidigare testsignerade Android-byggets källträd. 18 riktade prov, lint och typkontroll passerade. Expo Web i Chromium verifierade lösenord, MFA, laddhistorik, rollbyte, återkallad förarbehörighet och utgången session med lokala fixturer. Expo exporterade Android- och iOS-Hermesbytekod med avsedd Auth-origin och Commerce-sandbox. Android gav SHA-256 `67de79b6441ce158eef08e7c7ab446bbada6d2e8feb9595a2b91d930edbc7307`, iOS `f4635a6860f3b3cc04961ec4503c1a3fc83eb3dc1650aef79695dfcb7685e86d`. Installerat prov behöver signerade paket och testenheter. Inloggat värdprov kräver disponibel identitet och städning.
+
+Kapacitetsrevision `39f1525` använder ordinarie CDR-import för granskade operatörsunderlag i samma klocka som övrig last. Lokal PostgreSQL 18.6 med 12 000 fordon verifierade tre original, tre rättningar, tre återspelningar och nio korrekta avvisningar. Oberoende databasavstämning fann tre aktuella poster, sex versioner, 15 153 Wh och 666 öre exklusive moms. 24 riktade prov passerade. En verifierad operatörswebhook kräver avtalat transportkontrakt och avsändare. [Kapacitetsjournal](capacity-verification.md)
+
+Webb `d48eeab` verifierar att databasens gallring kvitterats innan cron behandlar mejlkön. Byggt Next-API provade sju felaktiga städkvitton, samtliga med korrelerat 502 utan efterföljande mejlanrop. Giltigt kvitto återupptog kön. Bygge, lint, typkontroll, 143 tester och Chromium på dator och mobil passerade. Skyddad preview `dpl_92i2tGtcE54MYDUC86u6g474DEhv` och produktion `dpl_9hpLJ1rkyfafDKH1qiR6pv1attdR` matchade 94 källfiler. Båda domänerna serverade den verifierade versionen. Statistik gav 200 och oinloggad cron gav 401.
+
+Den ordinarie cron-körningen 11.20 svensk tid rapporterade slutfört på den nya produktionsrevisionen.
+
+Auditprov `a539b63` verifierar tenantisolering, plattformsåtkomst och återkallelse under rollback. PostgreSQL 17.6 och 18.6 gav sex godkända prov vardera för uppdelad och samlad policy. Auth-raderna och deras versionsmarkörer var oförändrade. Värdprovet kräver två verifierade disponibla företag, två auditläsare och en redan giltig plattformsadministratörssession. [Körinstruktion](audit-events-rls.md)
