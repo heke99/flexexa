@@ -14,6 +14,7 @@ import { enduranceStorageGuard, readEnduranceStoragePlan } from './capacity-endu
 import { measureEndurancePlans } from './capacity-endurance-plans.mjs';
 import { measureEnduranceReports } from './capacity-endurance-reports.mjs';
 import { measureEnduranceOperatorCdr } from './capacity-endurance-operator-cdr.mjs';
+import { measureEnduranceBilling, prepareEnduranceBilling } from './capacity-endurance-billing.mjs';
 import { capacityHttpProbe } from './capacity-http-profile.mjs';
 import { capacityPeakTimeline } from './capacity-peak-timeline.mjs';
 import { prepareCapacityPlanWorkerRehearsals } from './capacity-plan-worker-rehearsal.mjs';
@@ -54,6 +55,7 @@ const { values } = parseArgs({ options: {
   'endurance-plan-lease-takeover': { type: 'boolean' },
   'endurance-report-interval-seconds': { type: 'string' },
   'endurance-operator-cdr-interval-seconds': { type: 'string' },
+  'endurance-billing-interval-seconds': { type: 'string' },
   'fixture-token-seconds': { type: 'string' },
   'scratch-dir': { type: 'string' },
   'storage-sample': { type: 'string' },
@@ -94,6 +96,8 @@ const enduranceReportInterval = values['endurance-report-interval-seconds'] === 
   ? null : Number(values['endurance-report-interval-seconds']);
 const enduranceOperatorCdrInterval = values['endurance-operator-cdr-interval-seconds'] === undefined
   ? null : Number(values['endurance-operator-cdr-interval-seconds']);
+const enduranceBillingInterval = values['endurance-billing-interval-seconds'] === undefined
+  ? null : Number(values['endurance-billing-interval-seconds']);
 const tokenLifetime = Number(values['fixture-token-seconds'] ?? '3600');
 const peakPlacement = values['endurance-peak-start-seconds'];
 const peakDuration = values['endurance-peak-seconds'];
@@ -117,6 +121,9 @@ assert.ok(enduranceOperatorCdrInterval === null || (endurance && values['roaming
   && Number.isInteger(enduranceOperatorCdrInterval) && enduranceOperatorCdrInterval >= 3
   && enduranceOperatorCdrInterval <= enduranceSeconds),
   '--endurance-operator-cdr-interval-seconds requires roaming-cost endurance and an integer from 3 to the duration of the phase');
+assert.ok(enduranceBillingInterval === null || (endurance && Number.isInteger(enduranceBillingInterval)
+  && enduranceBillingInterval >= 3 && enduranceBillingInterval <= enduranceSeconds),
+  '--endurance-billing-interval-seconds requires endurance and an integer from 3 to the duration of the phase');
 if (endurance) {
   assert.ok(values.scenario && values['mixed-routes'] && values.telemetry,
     '--phase endurance requires explicit --scenario, --mixed-routes and --telemetry');
@@ -173,6 +180,8 @@ const telemetryModules = values.telemetry ? {
 } : null;
 const reportModulePath = 'web/src/company-finance-export.js';
 const reportModule = enduranceReportInterval === null ? null : await importFile(join(checkout, reportModulePath));
+const billingModule = enduranceBillingInterval === null ? null : await importFile(join(checkout, 'src/billing.mjs'));
+const stripeWebhooks = billingModule ? localRequire('stripe').webhooks : null;
 const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: checkout, encoding: 'utf8' }).trim();
 const [numpyVersion, ortoolsVersion] = execFileSync(values.python,
   ['-c', 'import numpy, ortools; print(numpy.__version__, ortools.__version__)'], { encoding: 'utf8' }).trim().split(' ');
@@ -611,9 +620,21 @@ async function scenario(cluster, name) {
       metered: values['metered-observations'], telemetryDb,
     }) : null;
     if (telemetry) await telemetry.seed(pool, vehicles, fixtures);
-    listener = server({ service, auth, fleetPlanningEnabled: true, energy: telemetry?.energy, partnerEnergy });
+    const billingTenant = fixtures.owners.values().next().value.tenant;
+    const billingFixture = billingModule ? await prepareEnduranceBilling({
+      pool, db, Database, postgresPool, Billing: billingModule.Billing, webhooks: stripeWebhooks,
+      tenant: billingTenant,
+    }) : null;
+    if (billingFixture) {
+      billingTenant.billingFixtureOrder = billingFixture.order;
+      pools.push(billingFixture.ingressPool);
+      billingFixture.ingressPool.on('error', error => poolErrors.push(error.code ?? 'POOL_ERROR'));
+    }
+    listener = server({ service, auth, fleetPlanningEnabled: true, energy: telemetry?.energy, partnerEnergy,
+      paymentWebhook: billingFixture ? (body, signature) => billingFixture.billing.receive(body, signature) : undefined });
     const port = await bindLoopback(listener);
-    const request = createRequest(`http://127.0.0.1:${port}`);
+    const origin = `http://127.0.0.1:${port}`;
+    const request = createRequest(origin);
     if (mixed) await grantMixedPartnerScope(request, mixed,
       endurance ? Math.max(86_400, enduranceSeconds + 3_600) : undefined);
     const access = await verifyVehicleAccess(request, fixtures, db);
@@ -705,12 +726,16 @@ async function scenario(cluster, name) {
               foreignAccountId: fixtures.control.tenant.id, durationSeconds: enduranceSeconds,
               intervalSeconds: enduranceOperatorCdrInterval, ...options,
             }),
+            billingFixture ? measureEnduranceBilling({
+              origin, db, fixture: billingFixture, durationSeconds: enduranceSeconds,
+              intervalSeconds: enduranceBillingInterval, ...options,
+            }) : undefined,
           ]);
         } finally {
           profiles.endurance = probe?.stop();
         }
         for (const completed of result) if (completed.status === 'rejected') throw completed.reason;
-        const [httpLoad, telemetryLoad, planWorkload, reportWorkload, operatorCdrWorkload] = result.map(completed => completed.value);
+        const [httpLoad, telemetryLoad, planWorkload, reportWorkload, operatorCdrWorkload, billingWorkload] = result.map(completed => completed.value);
         readSamples.push(httpLoad);
         telemetrySamples.push(telemetryLoad);
         enduranceEvidence.scheduleCompleted = !guard.signal.aborted
@@ -718,6 +743,7 @@ async function scenario(cluster, name) {
         if (planWorkload) enduranceEvidence.planWorkload = planWorkload;
         if (reportWorkload) enduranceEvidence.reportWorkload = reportWorkload;
         if (operatorCdrWorkload) enduranceEvidence.operatorCdrWorkload = operatorCdrWorkload;
+        if (billingWorkload) enduranceEvidence.billingWorkload = billingWorkload;
         try {
           reconciliation = await telemetry.reconcile(request, fixtures, { streaming: true });
           const { rows: [footprint] } = await pool.query(`
@@ -767,7 +793,8 @@ async function scenario(cluster, name) {
     if (enduranceEvidence?.storage.stopReason || enduranceEvidence?.readbackError
       || enduranceEvidence?.planWorkload?.allIntervalsCompleted === false
       || enduranceEvidence?.reportWorkload?.allReportsCompleted === false
-      || enduranceEvidence?.operatorCdrWorkload?.allImportsCompleted === false) process.exitCode = 2;
+      || enduranceEvidence?.operatorCdrWorkload?.allImportsCompleted === false
+      || enduranceEvidence?.billingWorkload?.allBillingCompleted === false) process.exitCode = 2;
   } finally {
     if (listener) await close(listener);
     await Promise.all(pools.map(currentPool => currentPool.end()));

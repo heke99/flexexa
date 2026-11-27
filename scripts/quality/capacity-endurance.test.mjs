@@ -13,9 +13,23 @@ import { capacityLoadSchedule, capacityTelemetrySchedule, enduranceReconnect, en
 import { measureEndurancePlans } from './capacity-endurance-plans.mjs';
 import { measureEnduranceReports } from './capacity-endurance-reports.mjs';
 import { measureEnduranceOperatorCdr } from './capacity-endurance-operator-cdr.mjs';
+import { prepareEnduranceBilling } from './capacity-endurance-billing.mjs';
 import { prepareCapacityPlanWorkerRehearsals } from './capacity-plan-worker-rehearsal.mjs';
 
 const unpack = token => JSON.parse(Buffer.from(token.split('.')[1], 'base64url'));
+
+test('billing workload refuses external and non-fixture PostgreSQL before creating any role', async () => {
+  const urls = [
+    'postgres://user@db.example:5432/capacity_concentrated',
+    'postgres://user@127.0.0.1:5432/charging_subscription',
+    'postgres://user@127.0.0.1:5432/capacity_distributed?host=db.example',
+  ];
+  for (const connectionString of urls) {
+    await assert.rejects(prepareEnduranceBilling({
+      pool: { options: { connectionString }, query: () => assert.fail('unexpected database query') },
+    }), { name: 'AssertionError' });
+  }
+});
 
 test('successful operator CDR receipts do not pass without matching durable revisions', async () => {
   let calls = 0;

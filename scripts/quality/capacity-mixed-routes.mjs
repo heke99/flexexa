@@ -109,8 +109,13 @@ const routes = {
       && new Set(body.items.map(item => item.product_key)).size === 2
       && body.items.every(item => ['external_api', 'energy_optimization'].includes(item.product_key)) }) },
   finance: { route: '/v1/accounts/:account/orders?limit=25', weight: 1,
-    build: ({ actor }) => ({ resource: 'orders?limit=25',
-      valid: body => matchesItems(body, [actor.tenant.fixtureOrder]) && body.nextCursor === null }) },
+    build: ({ actor }) => {
+      const { fixtureOrder, billingFixtureOrder } = actor.tenant;
+      const expected = billingFixtureOrder ? [billingFixtureOrder, fixtureOrder] : [fixtureOrder];
+      return { resource: 'orders?limit=25',
+        valid: body => matchesItems(body, expected) && body.nextCursor === null
+          && (!billingFixtureOrder || body.items[0].state === 'paid') };
+    } },
   partner: { route: '/v1/partners/:partner/accounts/:privateAccount/vehicles', weight: 2,
     build: ({ fixtures, nextPartner }) => {
       const { delegation, tenant, shared } = nextPartner();
