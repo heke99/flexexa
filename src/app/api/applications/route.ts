@@ -58,11 +58,18 @@ export async function POST(request: Request) {
   return NextResponse.json({ error: "Ange en giltig mejladress." }, { status: 400 });
  }
  try {
-  const result = await rpc("submit", { ...data, is_test: isTest, network_hash: networkHash(request) });
-  if (result.limited) {
+  const result = await rpc<unknown>("submit", { ...data, is_test: isTest, network_hash: networkHash(request) });
+  if (!result || typeof result !== "object" || Array.isArray(result)) {
+   throw new ApplicationError("INVALID_APPLICATION_RECEIPT", 502);
+  }
+  if ("limited" in result && result.limited === true && !("ok" in result) && !("created" in result)) {
    return NextResponse.json({ error: "För många försök. Försök igen senare." }, {
     status: 429, headers: { "Cache-Control": "no-store" },
    });
+  }
+  if ("limited" in result || !("ok" in result) || result.ok !== true ||
+      !("created" in result) || typeof result.created !== "boolean") {
+   throw new ApplicationError("INVALID_APPLICATION_RECEIPT", 502);
   }
   after(async () => {
    try { await sendPendingEmails(); }
