@@ -75,6 +75,7 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
   const active = useRef<CustomerLogin | null>(null);
   const pending = useRef<{ login: CustomerLogin; factors: VerificationFactor[] } | null>(null);
   const operation = useRef<AbortController | null>(null);
+  const personalAccountCreation = useRef<AbortController | null>(null);
   const expiration = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const accountHeading = useRef<HTMLHeadingElement | null>(null);
   const personalName = useRef<HTMLInputElement | null>(null);
@@ -99,6 +100,7 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
     const client = active.current?.client ?? pending.current?.login.client;
     operation.current?.abort();
     operation.current = null;
+    personalAccountCreation.current = null;
     clearTimeout(expiration.current);
     active.current = null;
     pending.current = null;
@@ -194,7 +196,7 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
 
   useEffect(() => {
     const revalidate = () => {
-      if (document.visibilityState === "visible") void load();
+      if (document.visibilityState === "visible" && !personalAccountCreation.current) void load();
     };
     const leave = () => { void clear(); };
     window.addEventListener("pagehide", leave);
@@ -203,6 +205,7 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
       const client = active.current?.client ?? pending.current?.login.client;
       operation.current?.abort();
       operation.current = null;
+      personalAccountCreation.current = null;
       clearTimeout(expiration.current);
       active.current = null;
       pending.current = null;
@@ -230,6 +233,7 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
 
     const request = new AbortController();
     operation.current = request;
+    personalAccountCreation.current = request;
     setCreatingPersonal(true);
     setMessage("");
     const uncertain = "Privatkontot kunde inte bekräftas. Försök igen eller uppdatera kontolistan.";
@@ -240,11 +244,11 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
       const result = await response.json();
       if (operation.current !== request) return;
       if (response.status === 201) {
-        void load("Ditt privatkonto är klart.", result.id);
+        await load("Ditt privatkonto är klart.", result.id);
       } else if (response.status === 401 || (response.status === 403 && result.error !== "ACCESS_DENIED")) {
         void clear(accountError(result.error));
       } else if (response.status === 403) {
-        void load(accessDenied);
+        await load(accessDenied);
       } else if (response.status === 409) {
         setMessage("Privatkontot är inte tillgängligt för den här inloggningen. Kontakta kundsupport.");
       } else {
@@ -253,6 +257,7 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
     } catch {
       if (operation.current === request) setMessage(uncertain);
     } finally {
+      if (personalAccountCreation.current === request) personalAccountCreation.current = null;
       if (operation.current === request) {
         operation.current = null;
         setCreatingPersonal(false);

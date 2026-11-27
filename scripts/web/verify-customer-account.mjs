@@ -108,6 +108,8 @@ let heldOrderReply;
 let heldSessionReply;
 const accountsWithoutSessions = new Set();
 let loseAccountCreationReply = false;
+let heldAccountCreationReply;
+let heldCreatedAccountList;
 let privateOrderState = 'pending';
 let startURL;
 let upstream;
@@ -225,6 +227,7 @@ try {
         return reply(403, { error: 'MFA_REQUIRED' });
       }
       if (url.pathname === '/v1/accounts' && req.method === 'GET' && !url.search) {
+        if (actor === 'second' && heldCreatedAccountList) await heldCreatedAccountList;
         return reply(200, { items: accounts[actor] });
       }
       if (url.pathname === '/v1/accounts' && req.method === 'POST' && !url.search) {
@@ -236,6 +239,7 @@ try {
         const created = existing ?? { id: createdPersonalId, name, kind: 'personal', role: 'owner' };
         if (!existing) accounts.second = [created, ...accounts.second];
         if (loseAccountCreationReply) { loseAccountCreationReply = false; return reply(503, { error: 'UNAVAILABLE' }); }
+        if (heldAccountCreationReply) await heldAccountCreationReply;
         return reply(201, { id: created.id, kind: created.kind, name: created.name });
       }
       const orderAccount = /^\/v1\/accounts\/([^/]+)\/orders$/.exec(url.pathname)?.[1];
@@ -305,12 +309,17 @@ try {
   upstream = `https://${host}:${fixture.address().port}`;
   const [enabledPort, disabledPort, passwordOnlyPort, driverPort] = await Promise.all(Array.from({ length: 4 }, portAvailable));
   const nextBin = resolve('node_modules/next/dist/bin/next');
+  const nextEnv = (enabled, emailOtp = false) => ({
+    ...process.env, NODE_ENV: 'production', NODE_EXTRA_CA_CERTS: certificatePath,
+    FLEXEXA_CUSTOMER_ACCOUNT_PREVIEW: String(enabled), FLEXEXA_CUSTOMER_AUTH_URL: upstream,
+    FLEXEXA_CUSTOMER_EMAIL_OTP_PREVIEW: String(emailOtp),
+    FLEXEXA_CUSTOMER_AUTH_PUBLISHABLE_KEY: publishableKey, FLEXEXA_CUSTOMER_API_URL: upstream,
+  });
+  // Next compiles the Auth origin into the production response headers at build time.
+  execFileSync(process.execPath, [nextBin, 'build'], { env: nextEnv(true, true), stdio: 'inherit' });
   const launchNext = (port, enabled, emailOtp = false) => {
     const nextAlive = launch(process.execPath, [nextBin, 'start', '--hostname', host, '--port', String(port)], {
-      env: { ...process.env, NODE_ENV: 'production', NODE_EXTRA_CA_CERTS: certificatePath,
-        FLEXEXA_CUSTOMER_ACCOUNT_PREVIEW: String(enabled), FLEXEXA_CUSTOMER_AUTH_URL: upstream,
-        FLEXEXA_CUSTOMER_EMAIL_OTP_PREVIEW: String(emailOtp),
-        FLEXEXA_CUSTOMER_AUTH_PUBLISHABLE_KEY: publishableKey, FLEXEXA_CUSTOMER_API_URL: upstream },
+      env: nextEnv(enabled, emailOtp),
     });
     const base = `http://${host}:${port}`;
     return pending(async () => {
@@ -324,6 +333,10 @@ try {
   };
   startURL = await launchNext(enabledPort, true, true);
   const enabledNext = childProcesses.at(-1);
+  const previewHeaders = await request(startURL + overview);
+  assert.equal(previewHeaders.headers.get('content-security-policy')?.split('; ').find(part => part.startsWith('connect-src ')),
+    `connect-src 'self' ${upstream}`);
+  await previewHeaders.body?.cancel();
   const disabled = await launchNext(disabledPort, false);
   const passwordOnly = await launchNext(passwordOnlyPort, true);
   const passwordOnlyPage = await request(passwordOnly + overview);
@@ -859,15 +872,45 @@ try {
   await clickButton('Skapa privatkonto', true);
   await pending(async () => (await text()).includes('Privatkontot kunde inte bekräftas.'));
   assert.doesNotMatch(await text(), /Ditt privatkonto är klart\./);
-  await clickButton('Skapa privatkonto', true);
+
+  const accountCreationWrites = () => businessCalls().filter(({ method, path }) => method === 'POST' && path === '/v1/accounts').length;
+  const createdAccountReads = () => businessCalls().filter(({ method, path, actor }) =>
+    method === 'GET' && path === '/v1/accounts' && actor === 'second').length;
+  const foregroundAccountPage = async () => {
+    assert.equal(await execute("document.dispatchEvent(new Event('visibilitychange')); return document.visibilityState;"), 'visible');
+  };
+  const writesBeforeRetry = accountCreationWrites();
+  const readsBeforeRetry = createdAccountReads();
+  const creation = Promise.withResolvers();
+  const confirmation = Promise.withResolvers();
+  heldAccountCreationReply = creation.promise;
+  heldCreatedAccountList = confirmation.promise;
+  try {
+    await clickButton('Skapa privatkonto', true);
+    await pending(() => accountCreationWrites() === writesBeforeRetry + 1);
+    await foregroundAccountPage();
+    assert.match(await text(), /Skapar privatkonto/);
+    creation.resolve();
+    await pending(() => createdAccountReads() === readsBeforeRetry + 1);
+    await foregroundAccountPage();
+  } finally {
+    creation.resolve();
+    confirmation.resolve();
+    heldAccountCreationReply = undefined;
+    heldCreatedAccountList = undefined;
+  }
   await pending(async () => (await text()).includes('Ditt privatkonto är klart.'));
+  assert.equal(createdAccountReads(), readsBeforeRetry + 1, 'Foreground refresh must not replace the creation confirmation');
   assert.match(await text(), /Mitt nya privatkonto · Privat · Ägare/);
   assert.match(await text(), /Konto Blå · Företag · Ekonomi/);
   assert.doesNotMatch(await text(), /Skapa privatkonto|Konto Grön|Konto Guld/);
   assert.equal(businessCalls().filter(({ method }) => method === 'POST').length, writesBeforeCreation + 2);
   assert.equal(accounts.second.filter(item => item.id === createdPersonalId).length, 1);
+  await foregroundAccountPage();
+  await pending(() => createdAccountReads() === readsBeforeRetry + 2);
+  await pending(async () => (await text()).includes('Mitt nya privatkonto · Privat · Ägare'));
   await assertNoStorage();
-  verified.push('keyboard personal account setup, safe retry after a lost reply, and confirmed membership');
+  verified.push('keyboard personal account setup, safe retry, and membership confirmation across foreground refresh');
   console.log(JSON.stringify({ gate: 'web-customer-account-browser', status: 'passed', browser: browser.capabilities.browserVersion, checks: verified }));
 } finally {
   if (session) {
