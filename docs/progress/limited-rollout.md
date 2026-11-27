@@ -219,3 +219,11 @@ Slutavräkningens teståterbetalning använder samma beloppsspärr i `1f9fbf3`. 
 ### TypeScript 6.0.3 i webbproduktion
 
 Produktionskandidaten `814a8e1` ändrar webbens TypeScript-paket och låsfil från basen `e449fc8`. Låst installation, typkontroll, lint, produktionsbygge, 142 tester och Chromium på dator- och mobilbredd passerade. Commerce-katalogprovet hoppades över med sitt befintliga miljövillkor. Skyddad preview `dpl_FVkJgCgJwo54zTQj77sZKpweAnqY` och produktion `dpl_69UQMMSdAhDxofSLz2xxhDRfw3Sx` hade samma 94 verifierade källfiler. Båda Flexexa-domänerna svarade med det nya produktions-ID:t.
+
+### Samordnad kontroll 27 november 2026
+
+Webbens lokala svit gav 159 godkända prov och ett miljövillkorat hopp. Laddrepo `1f9fbf3` gav 431 godkända prov och ett hopp med låst OR-Tools 9.15.6755. De 25 ordinarie PostgreSQL-proven passerade separat. Laddrepots `2802190` dokumenterar Pythonmiljön för att kunna köra samma lösare lokalt. Commerce och Energy gav 200 och `ready: true` i både sandbox och produktion. I webbproduktion gav startsida, Gridex-erbjudanden och båda OpenAPI-kontrakten 200. Adminlistan gav 401 utan session.
+
+Skyddad preview `7439e3f` loggade sju kontoanrop med 401 innan anropet gick vidare till Commerce och noll återkallelseanrop. Den disponibla kundens två levande sessioner föregick publiceringen av previewn. Det finns ännu inget observerat inloggat kontoanrop från den versionen.
+
+Laddrepo `8c58b58` provar förnyelsen genom Stripe SDK 23.1.0 mot en lokal HTTP-server. Nio prov passerade. Transportprovet kontrollerade fyra idempotenta skrivningar för fakturautkast och förnyelse, 127 375 öre och att stegvis återläsning av fakturabetalning, PaymentIntent och händelse bara läser. En skrivskyddad sökning i Flexexa Ladda Staging fann de aktiva priserna på 1 660 kr i v2 och v3, noll exakta v5-priser och noll abonnemang märkta för F-04. Det betalda sandboxprovet kräver rätt v5-pris och hela testklockans livscykel.
