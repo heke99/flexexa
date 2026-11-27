@@ -14,7 +14,7 @@ import { enduranceStorageGuard, readEnduranceStoragePlan } from './capacity-endu
 import { measureEndurancePlans } from './capacity-endurance-plans.mjs';
 import { capacityHttpProbe } from './capacity-http-profile.mjs';
 import { capacityPeakTimeline } from './capacity-peak-timeline.mjs';
-import { prepareCapacityPlanLostAck } from './capacity-plan-worker-rehearsal.mjs';
+import { prepareCapacityPlanWorkerRehearsals } from './capacity-plan-worker-rehearsal.mjs';
 import { capacityIdentity } from './capacity-identity.mjs';
 import { capacityLoadSchedule, capacityTelemetrySchedule, enduranceReconnect, enduranceSegments } from './capacity-load-schedule.mjs';
 import { grantMixedPartnerScope, httpSamplesMeetThresholds, measureMixedReads, seedMixedRoutes } from './capacity-mixed-routes.mjs';
@@ -49,6 +49,7 @@ const { values } = parseArgs({ options: {
   'endurance-reconnect-seconds': { type: 'string' },
   'endurance-plan-interval-seconds': { type: 'string' },
   'endurance-plan-lost-ack': { type: 'boolean' },
+  'endurance-plan-lease-takeover': { type: 'boolean' },
   'fixture-token-seconds': { type: 'string' },
   'scratch-dir': { type: 'string' },
   'storage-sample': { type: 'string' },
@@ -97,6 +98,10 @@ assert.ok(endurancePlanInterval === null || (endurance && Number.isInteger(endur
   '--endurance-plan-interval-seconds requires --phase endurance and an integer from 3 to the duration of the phase');
 assert.ok(!values['endurance-plan-lost-ack'] || (endurance && endurancePlanInterval !== null),
   '--endurance-plan-lost-ack requires --phase endurance and --endurance-plan-interval-seconds');
+assert.ok(!values['endurance-plan-lease-takeover'] || (endurance && endurancePlanInterval !== null),
+  '--endurance-plan-lease-takeover requires --phase endurance and --endurance-plan-interval-seconds');
+assert.ok(!values['endurance-plan-lost-ack'] || !values['endurance-plan-lease-takeover']
+  || endurancePlanInterval < enduranceSeconds, 'Both worker rehearsals require at least two planned job intervals');
 if (endurance) {
   assert.ok(values.scenario && values['mixed-routes'] && values.telemetry,
     '--phase endurance requires explicit --scenario, --mixed-routes and --telemetry');
@@ -640,8 +645,8 @@ async function scenario(cluster, name) {
     }
     let reconciliation;
     if (endurance) {
-      const rehearseLostAck = values['endurance-plan-lost-ack']
-        ? await prepareCapacityPlanLostAck({ pool, checkout, python: values.python }) : undefined;
+      const rehearsals = values['endurance-plan-lost-ack'] || values['endurance-plan-lease-takeover']
+        ? await prepareCapacityPlanWorkerRehearsals({ pool, checkout, python: values.python }) : null;
       const guard = await enduranceStorageGuard(scratchDir, { observeAfterAbort: true });
       enduranceEvidence = { startingFreeMiB, ...(storagePlan ? { storagePlan } : {}),
         ...(reconnectLoad ? { reconnect: reconnectLoad } : {}),
@@ -661,7 +666,10 @@ async function scenario(cluster, name) {
             telemetry.measure('normal', enduranceSeconds, { ...options, schedule: telemetrySchedule }),
             ...(endurancePlanInterval === null ? [] : [measureEndurancePlans({
               request, fixtures, vehicles, db, runFleetPlanJob, solve: problem => solveFleet(problem, { python: values.python }),
-              durationSeconds: enduranceSeconds, intervalSeconds: endurancePlanInterval, rehearseLostAck, ...options,
+              durationSeconds: enduranceSeconds, intervalSeconds: endurancePlanInterval,
+              rehearseLostAck: values['endurance-plan-lost-ack'] ? rehearsals.lostAcknowledgement : undefined,
+              rehearseLeaseTakeover: values['endurance-plan-lease-takeover'] ? rehearsals.leaseTakeover : undefined,
+              ...options,
             })]),
           ]);
         } finally {

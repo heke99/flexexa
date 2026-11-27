@@ -11,7 +11,7 @@ import { capacityTimings } from './capacity-timings.mjs';
 import { capacityAdmission } from './capacity-admission.mjs';
 import { capacityLoadSchedule, capacityTelemetrySchedule, enduranceReconnect, enduranceSegments } from './capacity-load-schedule.mjs';
 import { measureEndurancePlans } from './capacity-endurance-plans.mjs';
-import { prepareCapacityPlanLostAck } from './capacity-plan-worker-rehearsal.mjs';
+import { prepareCapacityPlanWorkerRehearsals } from './capacity-plan-worker-rehearsal.mjs';
 
 const unpack = token => JSON.parse(Buffer.from(token.split('.')[1], 'base64url'));
 
@@ -287,36 +287,41 @@ test('mixed admission keeps absolute minutes, phase drops, and unreached work af
     [[1, 'normal'], [1, 'peak']]);
 });
 
-test('lost worker acknowledgement rehearsal refuses a nonlocal or nonfixture database before creating roles', async () => {
+test('worker rehearsals refuse a nonlocal or nonfixture database before creating roles', async () => {
   for (const connectionString of ['postgres://user@db.example:5432/capacity_concentrated',
     'postgres://user@127.0.0.1:5432/charging',
     'postgres://user@127.0.0.1:5432/capacity_concentrated?host=db.example']) {
-    await assert.rejects(prepareCapacityPlanLostAck({
+    await assert.rejects(prepareCapacityPlanWorkerRehearsals({
       pool: { options: { connectionString }, query: () => assert.fail('unapproved database accessed') },
     }), { name: 'AssertionError' });
   }
 });
 
-test('an unverified worker acknowledgement rehearsal fails the endurance plan result without fallback', async () => {
-  const signal = new AbortController().signal;
-  const actor = { tenant: { id: 'tenant' } };
-  const result = await measureEndurancePlans({
-    request: async (_actor, path) => path === 'energy-plans'
-      ? { status: 202, body: { id: 'fixture-job' } }
-      : { status: 200, body: { status: 'queued', result: null } },
-    fixtures: { owners: new Map([['tenant', actor]]), testVehicleIds: new Map([['car', 'resource']]) },
-    vehicles: [{ tenantId: 'tenant', vehicleId: 'car', siteId: 'site' }],
-    runFleetPlanJob: () => assert.fail('the rehearsal must not silently fall back'),
-    rehearseLostAck: async (id, stop) => {
-      assert.equal(id, 'fixture-job');
-      assert.equal(stop, signal);
-      throw Error('No worker restart evidence');
-    },
-    durationSeconds: 1, intervalSeconds: 1, signal,
+for (const [option, expectedStage, evidence] of [
+  ['rehearseLostAck', 'worker_lost_ack', 'lostAcknowledgement'],
+  ['rehearseLeaseTakeover', 'worker_lease_takeover', 'leaseTakeover'],
+]) {
+  test(`an unverified ${expectedStage} rehearsal fails the endurance plan result without fallback`, async () => {
+    const signal = new AbortController().signal;
+    const actor = { tenant: { id: 'tenant' } };
+    const result = await measureEndurancePlans({
+      request: async (_actor, path) => path === 'energy-plans'
+        ? { status: 202, body: { id: 'fixture-job' } }
+        : { status: 200, body: { status: 'queued', result: null } },
+      fixtures: { owners: new Map([['tenant', actor]]), testVehicleIds: new Map([['car', 'resource']]) },
+      vehicles: [{ tenantId: 'tenant', vehicleId: 'car', siteId: 'site' }],
+      runFleetPlanJob: () => assert.fail('the rehearsal must not silently fall back'),
+      [option]: async (id, stop) => {
+        assert.equal(id, 'fixture-job');
+        assert.equal(stop, signal);
+        throw Error('No worker restart evidence');
+      },
+      durationSeconds: 1, intervalSeconds: 1, signal,
+    });
+    assert.equal(result.submitted, 1);
+    assert.equal(result.completed, 0);
+    assert.equal(result.failedStage, expectedStage);
+    assert.equal(result.allIntervalsCompleted, false);
+    assert.equal(result[evidence], null);
   });
-  assert.equal(result.submitted, 1);
-  assert.equal(result.completed, 0);
-  assert.equal(result.failedStage, 'worker_lost_ack');
-  assert.equal(result.allIntervalsCompleted, false);
-  assert.equal(result.lostAcknowledgement, null);
-});
+}

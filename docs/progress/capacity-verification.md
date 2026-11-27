@@ -138,7 +138,11 @@ Tvåminutersprovet på `1bfc939` körde 12 000 fordon fördelade på tolv föret
 
 Provet följer autentiserad mottagning, aktiv köstatus i PostgreSQL, den ordinarie arbetaren med Pythonlösaren och resultatläsning via HTTP. När samma företag får en ny version kontrolleras att det äldre jobbets resultat har spärrats. Varje ny plan stäms av mot tillgängliga kvartar, fordonens effekt- och tidsgränser, platsens totala effektgräns och exakta energimål. Jobben är rådgivande. De genererar inga fysiska laddkommandon.
 
-Lägg till `--endurance-plan-lost-ack` tillsammans med planintervallet för att öva förlorad kvittens efter det första planjobbets commit. En disponibel subprocess med separat begränsad workerinloggning hämtar jobbet, stannar efter att leasen blivit synlig i PostgreSQL och kör sedan den ordinarie lösaren. Provet väntar in det beständiga resultatet, avslutar subprocessen med SIGKILL utan slutkvittens och startar en ny worker. Den nya arbetaren ska finna kön tom. Samma jobb, resultat, leasenyckel och ett försök stäms av mot PostgreSQL och den ordinarie HTTP-vägen. En extra lokal databasanslutning används för den disponibla arbetaren. Ruttgränser, planintervall, lagringsvakt och telemetrirater ligger kvar. Provet täcker omstart efter commit. Övertagande av en utgången lease efter ett tidigare avbrott är ett separat scenario.
+Lägg till `--endurance-plan-lost-ack` tillsammans med planintervallet för att öva förlorad kvittens efter det första planjobbets commit. En disponibel subprocess med separat begränsad workerinloggning hämtar jobbet, stannar efter att leasen blivit synlig i PostgreSQL och kör sedan den ordinarie lösaren. Provet väntar in det beständiga resultatet, avslutar subprocessen med SIGKILL utan slutkvittens och startar en ny worker. Den nya arbetaren ska finna kön tom. Samma jobb, resultat, leasenyckel och ett försök stäms av mot PostgreSQL och den ordinarie HTTP-vägen. En extra lokal databasanslutning används för den disponibla arbetaren. Ruttgränser, planintervall, lagringsvakt och telemetrirater ligger kvar. Provet täcker omstart efter commit.
+
+`--endurance-plan-lease-takeover` prövar även avbrott före commit i den blandade lasten. När båda flaggorna är på provas avbrott före commit på det andra planjobbet. Provet dödar den första arbetaren efter synlig lease och före lösaren, och kontrollerar att en ny worker väntar så länge leasen gäller. Testet flyttar sedan just den disponibla jobb-leasen bakåt i tiden. En separat worker tar över med ny leasenyckel, sparar resultatet vid exakt försök två och lämnar kön tom. Samma tidsfrister, jobbserie och HTTP-resultat kontrolleras. JSONL redovisar syntetisk utgång och återhämtning i `endurance.planWorkload.leaseTakeover`.
+
+Ett åttasekundersprov med laddrevision `67f2be2` och 12 000 koncentrerade fordon stämde av 1 000 HTTP-anrop, 2 610 telemetriobservationer och alla tre planjobb. 400 observationer kom från återanslutningsvågen. Jobbet med förlorad kvittens låg kvar med ett försök. Det andra jobbet hade exakt två försök efter övertagandet. De tre planerna stämde av 412 200 Wh och inga anrop eller observationer tappades. 22 riktade prov passerade.
 
 ```sh
 node scripts/quality/capacity-http.mjs \
@@ -345,6 +349,7 @@ node scripts/quality/capacity-http.mjs \
   --scratch-dir /path/to/scratch --scenario concentrated --phase endurance --endurance-seconds 86400 \
   --storage-sample /path/to/endurance.jsonl --storage-budget /path/to/storage-budget.json \
   --endurance-plan-interval-seconds 60 --fixture-token-seconds 15 \
+  --endurance-plan-lost-ack --endurance-plan-lease-takeover \
   --telemetry --metered-observations --mixed-routes --roaming-cost-routes --split-pools
 ```
 

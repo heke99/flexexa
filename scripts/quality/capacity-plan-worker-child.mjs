@@ -24,7 +24,7 @@ try {
       (SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname=session_user) AS bypass
   `)).rows[0]);
   const result = await runFleetPlanJob(db, { solve: async (problem, options) => {
-    if (fixture.loseAcknowledgement) {
+    if (fixture.loseAcknowledgement || fixture.pauseAfterClaim) {
       const continuation = once(process, 'message');
       process.send({ type: 'leased', role });
       const [message] = await continuation;
