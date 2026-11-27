@@ -265,3 +265,21 @@ Laddrepo `5c0a3c0` bevarar ångerärendets sparade återbetalningskvitto när St
 Privat kommandokandidat `edbaa4e` bygger på den driftsatta Energy-källan. Källarkivet skiljer endast i fyra runtimefiler och releasemanifestet. 23 fokuserade prov och två PostgreSQL-prov i sandboxnamnrymden passerade. Exakta testposter lästes tillbaka och noll kvarstod efter lokal städning. Värdkörning kräver en disponibel bekräftad identitet och avgränsad behörighet för städningen.
 
 Kapacitetsrevision `09287f4` kör återanslutningsvågen i samma klocka som normal trafik och topp. Den reviderade volymförkontrollen kräver 9 562 MiB inklusive samma stoppreserv. Femsekundersprovet med 12 000 fordon stämde av 700 HTTP-anrop och 1 920 telemetriobservationer utan tapp. Samtliga 21 riktade prov passerade. Ingen tillgänglig skrivbar volym räcker för dygnsprovet. [Kapacitetsjournal](capacity-verification.md)
+
+### Adminkvitto, kontopreview och kontonas läspolicy
+
+Webb `eb6489b` validerar Auth-svaret innan admininloggning skapar en session eller skickar ägarlänk. Byggt Next-API verifierade 17 korrelerade kvittofel, giltiga sessioner och en ägarlänk med verifierat hashformat. Bygge, lint, typkontroll, 142 tester och Chromium på dator och mobil passerade. Skyddad preview `dpl_BHdg3gaAunGV7LPjT7Vd6PWhC97S` och produktion `dpl_6dTnEe7zmSc1nDgoPGARPTFsvvox` matchade 94 källfiler. Båda domänerna serverade revisionen. Statistik gav 200 och oinloggad adminlista 401.
+
+Kontopreview `63cb5ad` fick rätt inställningar efter att den exakta grenen registrerades i GitHub. Vercel läste tillbaka fyra previewvärden och `dpl_DuAhMeAk2Aozby7iNGv6syUGSQGj` matchade samtliga 99 källfiler. Kontosidan svarade 200 med avsedd sandboxadress. Inloggat prov, städning och produktionsacceptans återstår för kontoskapande. Den separata globala utloggningens preview behålls.
+
+Kontoläsningen migrerades först i sandbox `20261127092412` och sedan i produktion `20261127092930`. Lokala prov för konton, förarbehörighet och inbjudningar gav nio godkända prov och auditprovet fyra. I båda värdschemana visade en återställd transaktion att API-rollen såg sitt eget konto och att workerrollen bara fick sina avsedda kolumner. Efter rollback fanns noll markerade konton. Båda Commerce-API:erna var redo och nekade kontoåtkomst utan session.
+
+Laddrepo `d6e2245` beskriver tre sessionsvägar med OpenAPI och verifierar den begränsade MFA-vyn, lagrade sessioner, avgränsning och kvittenser mot verklig lokal HTTP och PostgreSQL. Den isolerade kandidaten passerade 70 tester. Värdprovet för tvåsessioners återkallelse återstår.
+
+Kapacitetsrevision `a62ea93` provar avbrott både före commit och efter commit i samma körschema. Åttasekundersprovet med 12 000 fordon stämde av 1 000 HTTP-anrop, 2 610 observationer och tre planjobb utan tapp. Vid avbrott före commit fick ersättaren vänta på leaseutgång och slutförde exakt på försök två. Alla 22 riktade prov passerade.
+
+### Stripe-arbetarens kontroll av fakturareferens
+
+`0071758` utgår från worker `2497f3c` och verifierar den hämtade fakturans ID och Stripe-läge innan signerade riskhändelser får påverka ordern. Releasebasen passerade 134 riktade prov och 24 isolerade PostgreSQL-prov. CloudFormation jämförde ett byte av `Worker.Code.S3Key` per miljö utan resursersättning. Båda stackarna nådde `UPDATE_COMPLETE` och workerhasharna motsvarade de verifierade arkiven.
+
+Sandboxprovet gav status 200 för databasroll, TLS, återställd fixtur och Stripe i skrivskyddat testläge. AWS automatiska granskning avvisade den manuella Lambda-kontrollen i produktionsläge på grund av risken för betalningseffekter. Produktionsarbetaren var aktiv med matchande hash och live-läge. Loggkontrollen från den nya Lambdarevisionens ändringstid registrerade två ordinarie slutförda körningar och noll felhändelser. Commerce-readiness gav 200 i båda miljöerna. Betalt v5- och förnyelseprov i Stripe-sandbox återstår.
