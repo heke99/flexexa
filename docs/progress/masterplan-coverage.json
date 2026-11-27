@@ -348,6 +348,38 @@
     "status": "partial",
     "evidence_ids": [],
     "note": "PR #25 verifies immutable Swedish metadata and SQL/API defaults. Tax/market implementations and country expansion remain in their later locked phases; structure does not qualify live market behavior."
+  },
+  {
+    "point_id": "S64-9eb12cfaaeaff628-1",
+    "status": "partial",
+    "evidence_ids": [
+      "local-rewards-and-settlement-2026-11-27"
+    ],
+    "note": "Synthetic Rewards journal revisions preserve balanced integer minor-unit debits and credits. Production market and accounting acceptance remain open."
+  },
+  {
+    "point_id": "S79-683349c33375736a-1",
+    "status": "partial",
+    "evidence_ids": [
+      "local-rewards-and-settlement-2026-11-27"
+    ],
+    "note": "The simulated flow rejects replayed source references and preserves one earning identity. The complete hosted settlement ledger remains open."
+  },
+  {
+    "point_id": "S79-7e7691a7f0a71652-1",
+    "status": "partial",
+    "evidence_ids": [
+      "local-rewards-and-settlement-2026-11-27"
+    ],
+    "note": "The Rewards rehearsal exercises the PostgreSQL balance constraint and rejects an unbalanced transaction. Hosted evidence remains open."
+  },
+  {
+    "point_id": "S85-432207acd3671073-1",
+    "status": "partial",
+    "evidence_ids": [
+      "local-rewards-and-settlement-2026-11-27"
+    ],
+    "note": "Local settlement rejects missing provenance, unverified readings and mismatched subscriptions. Actual operator export acceptance remains open."
   }
 ],
   "evidence": [
@@ -445,6 +477,30 @@
         "S78-d73e590d20a87da5-1"
       ],
       "note": "Charging-subscription local GoTrue and account RLS tests. The head identifies the sibling code. The evidence-level implementation digest identifies the Flexexa checkout."
+    },
+    {
+      "id": "local-rewards-and-settlement-2026-11-27",
+      "source_sha256": "5b1f7abdbff8c291082f9b48be5a1713ac910098898dc654115a13c82b7d687e",
+      "implementation_sha256": "a471a6d8607b6c69ea6e7f2ef4cf9e4161fa3ea9bb7bb8a429696e2cb7ace8aa",
+      "checked_at": "2026-11-27T07:47:00Z",
+      "reviewed_by": "Codex local run and scope review",
+      "checks": [
+        {
+          "kind": "local",
+          "head_sha": "1f9fbf37daceb105edb8ba1405c98c62bd8b556d",
+          "conclusion": "success",
+          "command": "Run Node Rewards, settlement and closing-credit tests against isolated loopback PostgreSQL 18.6 charging_test fixtures",
+          "reference": "docs/progress/evidence/2026-11-27-v1-rewards-and-settlement.txt",
+          "sha256": "c0d919945af7365c1ac085574542011597d95c0e7dac2f4ee8ae877c0e4e1ad9"
+        }
+      ],
+      "covers": [
+        "S64-9eb12cfaaeaff628-1",
+        "S79-683349c33375736a-1",
+        "S79-7e7691a7f0a71652-1",
+        "S85-432207acd3671073-1"
+      ],
+      "note": "34 local checks passed with synthetic companies, readings and payment provider. The head SHA identifies the sibling charging repository."
     }
   ]
 }
