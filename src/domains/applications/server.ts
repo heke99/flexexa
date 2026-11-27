@@ -24,6 +24,15 @@ export function limitedApplicationResponse(response: Response) {
  return new ApplicationError("RATE_LIMITED", 429, seconds !== undefined && seconds <= 86400 ? String(seconds) : undefined);
 }
 
+export async function readEmailReceipt(response: Response): Promise<string> {
+ const result: unknown = await response.json().catch(() => null);
+ if (!result || typeof result !== "object" || !("id" in result) ||
+     typeof result.id !== "string" || !/^[\w-]{1,100}$/.test(result.id)) {
+  throw new ApplicationError("INVALID_EMAIL_RECEIPT", 502);
+ }
+ return result.id;
+}
+
 async function callRpc<T>(action: ServerAction | AdminAction, data: Record<string, unknown>, token?: string): Promise<T> {
  const { url, key, secret } = settings();
  let response: Response;
@@ -140,11 +149,7 @@ export async function sendPendingEmails(max = 5) {
     signal: AbortSignal.timeout(12000),
    });
    if (response.ok) {
-    const result = await response.json().catch(() => null);
-    if (typeof result?.id !== "string" || !/^[\w-]{1,100}$/.test(result.id)) {
-     throw new ApplicationError("INVALID_EMAIL_RECEIPT", 502);
-    }
-    providerId = result.id;
+    providerId = await readEmailReceipt(response);
     outcome = "sent";
     error = "";
    } else {

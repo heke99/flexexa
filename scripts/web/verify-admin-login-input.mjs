@@ -12,10 +12,13 @@ const testPassword = "old-pass";
 const tokenHash = "ae".repeat(28);
 const token = "fixture.login.session";
 const privateDetail = "private-upstream-auth-receipt";
+const providerId = "48ec5763-60c0-465a-bb06-12aa8a2491c9";
 const actions = [];
 const failures = [];
 let sessionReceipt = { access_token: token, expires_in: 120 };
 let linkReceipt = { email: owner, token_hash: tokenHash };
+let mailStatus = 200;
+let mailReceipt = { id: providerId };
 const fixture = createServer(async (request, response) => {
  const reply = (result, status = 200) => response.writeHead(status, {"Content-Type":"application/json"}).end(JSON.stringify(result));
  const receipt = result => result === privateDetail ? response.writeHead(200).end(result) : reply(result);
@@ -48,10 +51,14 @@ const fixture = createServer(async (request, response) => {
   assert.equal(request.url, "/fixture-resend");
   actions.push("mail");
   assert.deepEqual(input.to, [owner]);
+  assert.match(request.headers["idempotency-key"], /^flexexa-owner-[0-9a-f-]{36}$/);
   const match = input.text.match(/https:\/\/localhost:\d+\/admin#token_hash=[a-f0-9]+/);
   assert.ok(match);
-  assert.equal(new URL(match[0]).hash, "#token_hash=" + tokenHash);
-  return reply({id:"fixture-mail"});
+  assert.equal(match[0], `${secureOrigin}/admin#token_hash=${tokenHash}`);
+  if (mailStatus === 429) return response.writeHead(429, {"Retry-After":"27"}).end(privateDetail);
+  if (mailStatus === 204) return response.writeHead(204).end();
+  if (mailStatus !== 200) return reply({error:privateDetail}, mailStatus);
+  return receipt(mailReceipt);
  } catch (error) {
   failures.push(error);
   reply({}, 500);
@@ -104,15 +111,21 @@ async function post(status, body, options = {}) {
  return {response,result};
 }
 
-async function rejectReceipt(body, action, options) {
+async function expectFailure(body, options, {status, code, expectedActions, retryAfter = null}) {
  const before = actions.length;
- const {response,result} = await post(502, JSON.stringify(body), options);
+ const {response,result} = await post(status, JSON.stringify(body), options);
  assert.equal(response.headers.get("set-cookie"), null);
+ assert.equal(response.headers.get("retry-after"), retryAfter);
  assert.match(result.requestId, /^[0-9a-f-]{36}$/);
- assert.deepEqual(result,{error:"Inloggningstjänsten är tillfälligt otillgänglig.",requestId:result.requestId});
- assert.deepEqual(actions.slice(before), [action]);
+ const error = status === 429 ? "För många inloggningsförsök. Försök igen senare." : "Inloggningstjänsten är tillfälligt otillgänglig.";
+ assert.deepEqual(result,{error,requestId:result.requestId});
+ assert.deepEqual(actions.slice(before), expectedActions);
  for (let attempt = 0; attempt < 40 && !logs.includes(result.requestId); attempt++) await delay(25);
- assert.ok(logs.includes(JSON.stringify({event:"applications.failure", action:"admin_login", code:"INVALID_AUTH_RESPONSE", requestId:result.requestId})));
+ assert.ok(logs.includes(JSON.stringify({event:"applications.failure", action:"admin_login", code, requestId:result.requestId})));
+}
+
+function rejectReceipt(body, action, options) {
+ return expectFailure(body, options, {status:502, code:"INVALID_AUTH_RESPONSE", expectedActions:[action]});
 }
 
 try {
@@ -154,7 +167,7 @@ try {
  const linkOptions = {headers:{Origin:secureOrigin,"x-forwarded-proto":"https"}};
  const linkRequest = {email:owner,password:""};
  const link=await post(200, JSON.stringify(linkRequest), linkOptions);
- assert.match(link.result.message,/inloggningslänk har skickats/i);
+ assert.deepEqual(link.result,{message:"En inloggningslänk har skickats. Kontrollera även skräpposten."});
  assert.deepEqual(actions.slice(-2),["link","mail"]);
  for (const invalid of [privateDetail, null, [], {}, {access_token:"bad",expires_in:120},
   ...["120", 0, -1, 1.5, null].map(expires_in => ({access_token:token,expires_in}))]) {
@@ -168,8 +181,21 @@ try {
   linkReceipt = invalid;
   await rejectReceipt(linkRequest, "link", linkOptions);
  }
- for (const value of [privateDetail, owner, testPassword, token, tokenHash]) assert.ok(!logs.includes(value));
- console.log("Admin login production HTTP: bounded input; valid password, token and emailed-link modes; invalid receipts yield safe 502 before cookie, RPC or email.");
+ linkReceipt = { email: owner, token_hash: tokenHash };
+ const expectedActions = ["link", "mail"];
+ const invalidEmailReceipt = {status:502, code:"INVALID_EMAIL_RECEIPT", expectedActions};
+ for (const invalid of [privateDetail, null, [], {}, {id:0}, {id:""}, {id:"two words"}, {id:"x".repeat(101)}]) {
+  mailReceipt = invalid;
+  await expectFailure(linkRequest, linkOptions, invalidEmailReceipt);
+ }
+ mailStatus = 204;
+ await expectFailure(linkRequest, linkOptions, invalidEmailReceipt);
+ mailStatus = 429;
+ await expectFailure(linkRequest, linkOptions, {status:429, code:"RATE_LIMITED", expectedActions, retryAfter:"27"});
+ mailStatus = 503;
+ await expectFailure(linkRequest, linkOptions, {status:503, code:"EMAIL_PROVIDER_ERROR", expectedActions});
+ for (const value of [privateDetail, owner, testPassword, token, tokenHash, providerId]) assert.ok(!logs.includes(value));
+ console.log("Admin login production HTTP: bounded input, password and token checks, exact emailed-link origin, and correlated Auth/provider receipt failures.");
 } finally {
  if(child.exitCode===null&&child.signalCode===null){const stopped=once(child,"exit");child.kill();await stopped;}
  await new Promise(done=>{fixture.close(done);fixture.closeAllConnections();});
