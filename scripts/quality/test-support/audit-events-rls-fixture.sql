@@ -7,11 +7,12 @@ CREATE SCHEMA auth;
 CREATE SCHEMA private;
 GRANT USAGE ON SCHEMA private TO authenticated;
 
-CREATE TABLE auth.users (id uuid PRIMARY KEY, deleted_at timestamptz, is_anonymous boolean NOT NULL DEFAULT false, banned_until timestamptz);
+CREATE TABLE auth.users (id uuid PRIMARY KEY, email text NOT NULL, email_confirmed_at timestamptz NOT NULL DEFAULT now(),
+  deleted_at timestamptz, is_anonymous boolean NOT NULL DEFAULT false, banned_until timestamptz);
 CREATE TABLE auth.sessions (id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES auth.users, not_after timestamptz);
 CREATE TABLE private.flexexa_machine_principals (auth_user_id uuid PRIMARY KEY REFERENCES auth.users);
 CREATE TABLE public.organizations (id uuid PRIMARY KEY, status text NOT NULL DEFAULT 'active');
-CREATE TABLE public.tenants (id uuid PRIMARY KEY, organization_id uuid NOT NULL REFERENCES public.organizations, status text NOT NULL DEFAULT 'active');
+CREATE TABLE public.tenants (id uuid PRIMARY KEY, organization_id uuid NOT NULL REFERENCES public.organizations, slug text NOT NULL, status text NOT NULL DEFAULT 'active');
 CREATE TABLE public.memberships (id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES public.tenants, user_id uuid NOT NULL REFERENCES auth.users,
   status text NOT NULL DEFAULT 'active', valid_from timestamptz NOT NULL DEFAULT '-infinity', valid_until timestamptz, UNIQUE (tenant_id, id));
 CREATE TABLE public.platform_memberships (id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES auth.users, status text NOT NULL DEFAULT 'active');
@@ -31,7 +32,9 @@ CREATE TABLE public.role_permissions (tenant_id uuid NOT NULL, role_id uuid NOT 
 CREATE TABLE public.membership_permission_overrides (tenant_id uuid NOT NULL, membership_id uuid NOT NULL, permission_id uuid NOT NULL REFERENCES public.permissions,
   effect text NOT NULL, condition_json jsonb NOT NULL DEFAULT '{}', valid_from timestamptz NOT NULL DEFAULT '-infinity', valid_until timestamptz,
   FOREIGN KEY (tenant_id, membership_id) REFERENCES public.memberships (tenant_id, id));
-CREATE TABLE public.idempotency_records (id uuid PRIMARY KEY, tenant_id uuid REFERENCES public.tenants, scope_type text NOT NULL,
+CREATE TABLE public.idempotency_records (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid REFERENCES public.tenants, scope_type text NOT NULL, actor_type text, actor_id uuid, operation_key text,
+  idempotency_key text, request_hash text, response_reference uuid, response_json jsonb, status text, correlation_id uuid,
   UNIQUE (tenant_id, id), UNIQUE (scope_type, id));
 CREATE TABLE public.audit_events (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

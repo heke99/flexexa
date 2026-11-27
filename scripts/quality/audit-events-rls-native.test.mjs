@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -47,7 +47,8 @@ async function setup(db) {
   await db.query("INSERT INTO public.permission_aliases VALUES('audit.view',$1)", [permission]);
   for (const group of [a, b]) {
     await db.query('INSERT INTO public.organizations(id) VALUES($1)', [group.org]);
-    await db.query('INSERT INTO public.tenants(id,organization_id) VALUES($1,$2)', [group.id, group.org]);
+    await db.query('INSERT INTO public.tenants(id,organization_id,slug) VALUES($1,$2,$3)',
+      [group.id, group.org, 'f06-audit-probe-' + group.id]);
     await db.query("INSERT INTO public.roles(id,role_key,scope_type,tenant_id) VALUES($1,'auditor','tenant',$2)", [group.role, group.id]);
     await db.query("INSERT INTO public.role_permissions(tenant_id,role_id,permission_id,effect) VALUES($1,$2,$3,'allow')",
       [group.id, group.role, group === a ? permission : alias]);
@@ -56,7 +57,8 @@ async function setup(db) {
     [platform.role, superadminRole]);
   const user = async ({ access, platformRole, machine } = {}) => {
     const identity = { id: randomUUID(), session: randomUUID(), membership: randomUUID() };
-    await db.query('INSERT INTO auth.users(id) VALUES($1)', [identity.id]);
+    await db.query('INSERT INTO auth.users(id,email) VALUES($1,$2)',
+      [identity.id, identity.id + '@f06-audit-probe.invalid']);
     await db.query('INSERT INTO auth.sessions(id,user_id) VALUES($1,$2)', [identity.session, identity.id]);
     if (access) {
       identity.tenantMembership = randomUUID();
@@ -94,6 +96,7 @@ test('F-06 audit policy consolidation preserves two tenant and platform authorit
 }, async t => localPostgres(checkout, async db => {
   const fixture = await readFile(new URL('./test-support/audit-events-rls-fixture.sql', import.meta.url), 'utf8');
   const candidate = await readFile(new URL('../../supabase/rehearsals/consolidate-audit-read.sql', import.meta.url), 'utf8');
+  const roleProbe = await readFile(new URL('../../supabase/rehearsals/verify-audit-read-roles.sql', import.meta.url), 'utf8');
   await db.query(fixture);
   t.diagnostic(`PostgreSQL ${(await db.query('SHOW server_version')).rows[0].server_version}`);
   const { a, b, platform, permission, tenantA, tenantB, admin, dual, service, outsider } = await setup(db);
@@ -189,9 +192,39 @@ test('F-06 audit policy consolidation preserves two tenant and platform authorit
     await expect(jwt(admin), [platform.action]);
   };
 
+  const emailDigest = id => createHash('sha256').update(id + '@f06-audit-probe.invalid').digest('hex');
+  const hostedCohort = { tenant_a: a.id, tenant_b: b.id, user_a: tenantA.id, user_b: tenantB.id,
+    platform_user: admin.id, platform_session: admin.session, user_a_email_sha256: emailDigest(tenantA.id),
+    user_b_email_sha256: emailDigest(tenantB.id), platform_email_sha256: emailDigest(admin.id) };
+  const authState = () => rows(`SELECT 'user' AS kind,to_jsonb(u) AS entry,xmin::text AS row_version FROM auth.users u
+    UNION ALL SELECT 'session',to_jsonb(s),xmin::text FROM auth.sessions s ORDER BY 1,2`);
+  const proof = (state, cohort = hostedCohort) => tx(false, async () => {
+    const notices = [];
+    const onNotice = event => notices.push(event.message);
+    db.on('notice', onNotice);
+    try {
+      await db.query("SET LOCAL search_path=pg_catalog; SET LOCAL statement_timeout='15s'");
+      await db.query("SELECT set_config('flexexa.audit_probe_fixture',$1,true),set_config('flexexa.audit_probe_policy_state',$2,true)",
+        [JSON.stringify(cohort), state]);
+      await db.query(roleProbe);
+      assert.deepEqual(notices, [
+        `F-06 audit ${state} passed two tenants, platform session and role, revocation and fixture rollback without Auth writes`,
+      ]);
+    } finally { db.off('notice', onNotice); }
+  });
   const original = await catalog(), intact = await databaseState();
   assert.equal(original.length, 2);
   await t.test('separate hosted policy definitions', async () => { await matrix(); await revocation(); });
+  await t.test('rollback-only split proof with existing disposable Auth session', async () => {
+    const unchanged = await authState();
+    await proof('split');
+    await assert.rejects(proof('split', { ...hostedCohort, platform_session: outsider.session }),
+      /disposable audit cohort or existing session is unavailable/);
+    await assert.rejects(proof('split', { ...hostedCohort, tenant_b: a.id }), /requires distinct disposable tenants/);
+    await assert.rejects(proof('split', { ...hostedCohort, platform_email_sha256: emailDigest(outsider.id) }),
+      /disposable audit cohort or existing session is unavailable/);
+    assert.deepEqual(await authState(), unchanged);
+  });
   await assert.rejects(scope('apply', false, () => db.query('GRANT UPDATE(action) ON public.audit_events TO authenticated')),
     /Unexpected Flexexa audit-read RLS or ACL/);
   await assert.rejects(scope('apply', false, () => db.query('ALTER TABLE public.audit_events DISABLE TRIGGER audit_events_append_only')),
@@ -205,6 +238,12 @@ test('F-06 audit policy consolidation preserves two tenant and platform authorit
   assert.deepEqual(await databaseState(), intact);
   await assert.rejects(scope('apply', false), /Unexpected Flexexa audit-read policy definitions/);
   await t.test('combined policy', async () => { await matrix(); await revocation(); });
+  await t.test('rollback-only combined proof leaves Auth and policy catalogue unchanged', async () => {
+    const unchanged = await authState();
+    await proof('combined');
+    assert.deepEqual(await authState(), unchanged);
+    assert.deepEqual(await catalog(), combined);
+  });
   await scope('revert', false);
   assert.deepEqual(await catalog(), combined);
   await scope('revert', true);

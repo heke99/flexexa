@@ -20,3 +20,30 @@ Fixturen återspelar de lästa policy- och hjälpfunktionsdefinitionerna, inklus
 Kandidaten ligger utanför migrationsjournalen. Vid senare godkänd värdrepetition används en explicit transaktion med `SET LOCAL flexexa.audit_policy_action = 'apply'`. Kontrollera behörighetsmatrisen med syntetiska aktörer och verifiera en autentiserad SELECT-policy i katalogen före `ROLLBACK`. Efter en eventuell commit återskapar `flexexa.audit_policy_action = 'revert'` de ursprungliga policydefinitionerna. Värdåtgärd och en ny Advisor-kontroll återstår.
 
 Färdigheter i arbetet var Supabase, Supabase PostgreSQL och verifiering. Webbläsar- och distributionskontroller hör till en eventuell tjänste- eller miljöändring.
+
+## Rollbackprov med befintliga testidentiteter
+
+`verify-audit-read-roles.sql` använder PostgreSQLs `authenticated`- och `anon`-roller. Det läser befintliga Auth-identiteter och plattformsaktörens giltiga session. Det använder lokala transaktionsclaims för att prova RLS. Inga användare, faktorer, sessioner eller token skapas, återkallas eller ändras hos Auth. Provet skapar egna audit- och idempotensrader, löper ut ett disponibelt tenantmedlemskap och tar bort den disponibla plattformsaktörens relevanta RBAC-rader i en undertransaktion. Det verifierar att de tidigare claimsvärdena förlorar åtkomst och att undertransaktionens rollback återställer just de berörda raderna. [SQL-prov](../../supabase/rehearsals/verify-audit-read-roles.sql)
+
+Välj två avsedda testföretag med slug som börjar på `f06-audit-probe-` och två befintliga disponibla användare som redan har `audit.read` endast i respektive företag. Välj en tredje disponibel användare med befintlig plattformsadministratörsroll och giltig Auth-session. Kontrollera att underhållsanslutningen får läsa Auth-raderna, använda `SET LOCAL ROLE` och skapa provrader med de aktuella tabellbegränsningarna. Använd ett konfliktfritt provtillfälle för de disponibla RBAC-raderna. Om dessa identiteter och sessionen saknas stannar provet före skrivning.
+
+Tillför det godkända provunderlagets JSON som den lokala psql-variabeln `fixture_json`, med fälten `tenant_a`, `tenant_b`, `user_a`, `user_b`, `platform_user`, `platform_session`, `user_a_email_sha256`, `user_b_email_sha256` och `platform_email_sha256`. UUID:n identifierar redan godkända provobjekt. E-postkontrollen jämför SHA-256 i hex för e-post i gemener, utan inledande eller avslutande blanksteg. Bevara provunderlaget i den privata körsessionen.
+
+```sql
+BEGIN;
+SET LOCAL search_path = pg_catalog;
+SET LOCAL statement_timeout = '15s';
+SET LOCAL idle_in_transaction_session_timeout = '20s';
+SELECT set_config('flexexa.audit_probe_fixture', :'fixture_json', true) IS NOT NULL AS fixture_selected;
+SET LOCAL flexexa.audit_probe_policy_state = 'split';
+\i supabase/rehearsals/verify-audit-read-roles.sql
+SET LOCAL flexexa.audit_policy_action = 'apply';
+\i supabase/rehearsals/consolidate-audit-read.sql
+SET LOCAL flexexa.audit_probe_policy_state = 'combined';
+\i supabase/rehearsals/verify-audit-read-roles.sql
+ROLLBACK;
+```
+
+Kör hela filen i samma anslutning med `psql -X --set ON_ERROR_STOP=1 --file=...`. Förväntat resultat är två `NOTICE` med tillhörande policyform och avslutande `ROLLBACK`. Ett fel avbryter anslutningen med transaktionen öppen för automatisk återställning. Läs därefter tillbaka oförändrat policyantal. För kontroll i ett redan kombinerat läge körs bara verifieringsfilen med motsvarande `flexexa.audit_probe_policy_state` och samma rollback.
+
+Lokala nativeprov kör verifieringsfilen före och efter tillämpning, avvisar fel session, överlappande testföretag och fel identitetskontroll, och jämför Auth-radernas innehåll och radversion efter provet. PostgreSQL 17.6 och 18.6 passerade. Fixturerna återspelar policyhjälparna och projicerar de kanoniska tabellerna. Värdens exakta RBAC-begränsningar, aktörsurval och anrop genom Auth och Data API återstår. [Nativeprov](../../scripts/quality/audit-events-rls-native.test.mjs)
