@@ -155,6 +155,10 @@ node scripts/quality/capacity-http.mjs \
 
 JSONL redovisar mottagning, arbetstid, missade intervall, ersatta jobb och avstämd energi i `endurance.planWorkload`. De extra anropen för planjobben ligger utanför den fasta läsblandningens anropstal. Ofullständiga planintervall ger separat utfall och exitkod 2.
 
+`--endurance-report-interval-seconds` kör företagssidans ordinarie CSV-byggare mot autentiserade HTTP-anrop på samma klocka som läsningar, telemetri och planjobb. Ett företag har 109 frysta poster med rättad historik och en negativ kostnadspost. Varje rapport hämtar minst två sidors underlag och kontrolleras rad för rad mot källan som frystes före den sena rättningen. Samma företags förare och ett annat företags fakturaroll ska båda få 403. `endurance.reportWorkload` redovisar planerade, påbörjade, accepterade och slutförda rapporter, sidantal, avstämda Wh och öre samt nekad åtkomst. Rapporterna körs utöver den fasta HTTP-blandningen. En missad eller felaktig rapport ger exitkod 2.
+
+Ett åttasekunders PostgreSQL-prov på laddrevision `7d5b7a1` med 12 000 koncentrerade fordon stämde av tre rapporter över sex HTTP-sidor, totalt 327 rapporterade rader, 1 093 710 Wh och 56 421 öre exklusive moms. Båda nekade läsningar gav 403. Samma körning slutförde 1 000 HTTP-anrop i den ordinarie blandningen, 2 610 observationer och tre planjobb. Ett tidigare försök slutförde alla rapporter men gav exitkod 2 efter att tre telemetriobservationer inte nådde köbeslut före schemats slut. 23 riktade prov passerade.
+
 På `ec697bf` kördes 120 sekunder med ett planjobb var åttonde sekund, förseglad roamingekonomi, mätarobservationer och testtoken med 15 sekunders giltighet. Alla 15 planjobb slutfördes i tid. De täckte tolv företag, tre ersatta planer, 360 fordonsplaner och 2 061 000 avstämda Wh. P95 var 32,1 ms för mottagning och 146,8 ms för arbetaren. Samtliga 12 000 läsanrop gav förväntad status och nyttolast. Högsta p95 bland de lyckade läsvägarna var 84,4 ms. Alla 27 600 observationer sparades med 29,9 ms i p95, och samtliga 12 000 aktuella telemetrirader stämde mot facit. Provet använde lokal PostgreSQL 18.6, 44 migrationsfiler och syntetisk identitet. Planjobben behandlade 24 fordon åt gången. Planering av hela flottan samtidigt med produktionslik trafik under 24 timmar återstår.
 
 På `fd55bf4` kördes 300 sekunder med alla 12 000 fordon i ett företag och ett planjobb var tionde sekund. Samtliga 30 planjobb slutfördes, varav 29 ersatte en tidigare plan. De stämdes av över 720 fordonsplaner och 4 122 000 Wh. Inget av de 30 000 läsanropen eller 69 000 telemetriobservationerna tappades eller gav oväntat utfall. Högsta läs-p95 var 135,3 ms och telemetri-p95 var 30,1 ms. Planmottagningens p95 var 50,3 ms och arbetarens p95 var 178,7 ms. Körningen omfattade 46 migrationer. Varje enskilt jobb behandlade 24 fordon med syntetisk identitet och prisprofil.
@@ -348,7 +352,7 @@ node scripts/quality/capacity-http.mjs \
   --charging /path/to/charging-subscription --python /path/to/fleet-venv/bin/python \
   --scratch-dir /path/to/scratch --scenario concentrated --phase endurance --endurance-seconds 86400 \
   --storage-sample /path/to/endurance.jsonl --storage-budget /path/to/storage-budget.json \
-  --endurance-plan-interval-seconds 60 --fixture-token-seconds 15 \
+  --endurance-plan-interval-seconds 60 --endurance-report-interval-seconds 60 --fixture-token-seconds 15 \
   --endurance-plan-lost-ack --endurance-plan-lease-takeover \
   --telemetry --metered-observations --mixed-routes --roaming-cost-routes --split-pools
 ```
@@ -361,7 +365,7 @@ Dygnsprofilen ersätter normal trafik med 600 sekunders topplast från sekund 43
 
 Dygnsfasen lägger 12 000 återanslutningsobservationer ovanpå normal telemetri under de 60 sekunderna efter toppen. HTTP fortsätter med normal takt, och telemetrin använder samma klocka för ordinarie trafik och återanslutning. Markören `endurance.reconnect` anger start, längd och planerat antal. `admissionByPhase.reconnect` och `committedBySource.reconnect_observation` redovisar återanslutningen separat. Ett kort prov kan välja `--endurance-reconnect-seconds` för en kortare period med samma tillskott på 200 observationer per sekund.
 
-Tillsammans med de tre telemetriförkontrollerna prognostiserar samma kalibrering 20 106 003 historikrader, 7 805 MiB för telemetritabell och index samt minst 9 562 MiB för testvolymen. Stoppreserven och övriga budgetposter är oförändrade. Operatörswebhooks, ekonomijobb och rapportexport ingår fortsatt i separata verifieringssteg.
+Tillsammans med de tre telemetriförkontrollerna prognostiserar samma kalibrering 20 106 003 historikrader, 7 805 MiB för telemetritabell och index samt minst 9 562 MiB för testvolymen. Stoppreserven och övriga budgetposter är oförändrade. Operatörswebhooks och ekonomijobb ingår fortsatt i separata verifieringssteg.
 
 Ett femsekunders lokalt prov på `5c0a3c0` med 12 000 fördelade fordon körde fyra sekunders normaltrafik och en sekund topp. Två av de normala sekunderna innehöll återanslutning. Samtliga 700 HTTP-anrop och 1 920 observationer stämdes av. Det inkluderade 400 återanslutningsobservationer utan tapp, ej nått köbeslut eller skrivfel. Samtliga 1 923 historikrader stämdes av inklusive förkontroller. 21 riktade prov passerade. Körningen täckte den förkortade återanslutningen med samma tilläggstakt.
 

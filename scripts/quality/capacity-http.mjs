@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { enduranceStorageGuard, readEnduranceStoragePlan } from './capacity-endurance.mjs';
 import { measureEndurancePlans } from './capacity-endurance-plans.mjs';
+import { measureEnduranceReports } from './capacity-endurance-reports.mjs';
 import { capacityHttpProbe } from './capacity-http-profile.mjs';
 import { capacityPeakTimeline } from './capacity-peak-timeline.mjs';
 import { prepareCapacityPlanWorkerRehearsals } from './capacity-plan-worker-rehearsal.mjs';
@@ -50,6 +51,7 @@ const { values } = parseArgs({ options: {
   'endurance-plan-interval-seconds': { type: 'string' },
   'endurance-plan-lost-ack': { type: 'boolean' },
   'endurance-plan-lease-takeover': { type: 'boolean' },
+  'endurance-report-interval-seconds': { type: 'string' },
   'fixture-token-seconds': { type: 'string' },
   'scratch-dir': { type: 'string' },
   'storage-sample': { type: 'string' },
@@ -86,6 +88,8 @@ const endurance = values.phase === 'endurance';
 const enduranceSeconds = Number(values['endurance-seconds']);
 const endurancePlanInterval = values['endurance-plan-interval-seconds'] === undefined
   ? null : Number(values['endurance-plan-interval-seconds']);
+const enduranceReportInterval = values['endurance-report-interval-seconds'] === undefined
+  ? null : Number(values['endurance-report-interval-seconds']);
 const tokenLifetime = Number(values['fixture-token-seconds'] ?? '3600');
 const peakPlacement = values['endurance-peak-start-seconds'];
 const peakDuration = values['endurance-peak-seconds'];
@@ -102,6 +106,9 @@ assert.ok(!values['endurance-plan-lease-takeover'] || (endurance && endurancePla
   '--endurance-plan-lease-takeover requires --phase endurance and --endurance-plan-interval-seconds');
 assert.ok(!values['endurance-plan-lost-ack'] || !values['endurance-plan-lease-takeover']
   || endurancePlanInterval < enduranceSeconds, 'Both worker rehearsals require at least two planned job intervals');
+assert.ok(enduranceReportInterval === null || (endurance && values['roaming-cost-routes']
+  && Number.isInteger(enduranceReportInterval) && enduranceReportInterval >= 3 && enduranceReportInterval <= enduranceSeconds),
+  '--endurance-report-interval-seconds requires roaming-cost endurance and an integer from 3 to the duration of the phase');
 if (endurance) {
   assert.ok(values.scenario && values['mixed-routes'] && values.telemetry,
     '--phase endurance requires explicit --scenario, --mixed-routes and --telemetry');
@@ -156,6 +163,8 @@ const telemetryModules = values.telemetry ? {
   ...await importFile(join(checkout, 'src/energy-service.mjs')),
   ...await importFile(join(checkout, 'src/energy-device-adapter.mjs')),
 } : null;
+const reportModulePath = 'web/src/company-finance-export.js';
+const reportModule = enduranceReportInterval === null ? null : await importFile(join(checkout, reportModulePath));
 const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: checkout, encoding: 'utf8' }).trim();
 const [numpyVersion, ortoolsVersion] = execFileSync(values.python,
   ['-c', 'import numpy, ortools; print(numpy.__version__, ortools.__version__)'], { encoding: 'utf8' }).trim().split(' ');
@@ -169,6 +178,7 @@ const applicationFiles = [
     .map(file => relative(checkout, join(file.parentPath, file.name)).split(sep).join('/')),
   ...migrations.map(name => `database/${name}`),
   'workers/fleet-planner/solver.py', 'workers/fleet-planner/requirements.lock.txt',
+  ...(reportModule ? [reportModulePath] : []),
 ].sort();
 const digest = createHash('sha256');
 for (const name of applicationFiles) digest.update(name).update('\0').update(await readFile(join(checkout, name)));
@@ -316,7 +326,11 @@ async function seed(pool, fixture, issueCredential) {
   if (values['roaming-cost-routes']) {
     for (const tenant of fleet) roamingBillers.push(await actor(tenant, 'billing'));
   }
-  return { owners, control, subscriptionOnly, driver, subscription, loadActors, testVehicleIds, roamingBillers, ...controls };
+  const reportActors = !reportModule ? null : {
+    billing: await actor(fleet[0], 'billing'), driver: await actor(fleet[0], 'driver'),
+    foreign: await actor(control.tenant, 'billing'),
+  };
+  return { owners, control, subscriptionOnly, driver, subscription, loadActors, testVehicleIds, roamingBillers, reportActors, ...controls };
 }
 
 function authenticationFixture() {
@@ -335,8 +349,9 @@ function authenticationFixture() {
 }
 
 function createRequest(origin) {
-  return async function request(actor, resource, { account = actor.tenant.id, method = 'GET', body, key, partnerProof } = {}) {
+  return async function request(actor, resource, { account = actor.tenant.id, method = 'GET', body, key, partnerProof, signal } = {}) {
     const path = resource.startsWith('/v1/') ? resource : `/v1/accounts/${account}/${resource}`;
+    const timeout = AbortSignal.timeout(15_000);
     const response = await fetch(origin + path, {
       method,
       headers: {
@@ -345,7 +360,7 @@ function createRequest(origin) {
         ...(body !== undefined ? { 'content-type': 'application/json', 'idempotency-key': key } : {}),
       },
       ...(body !== undefined ? { body } : {}),
-      signal: AbortSignal.timeout(15_000),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     const raw = await response.text();
     return { status: response.status, body: JSON.parse(raw), bytes: Buffer.byteLength(raw) };
@@ -580,7 +595,8 @@ async function scenario(cluster, name) {
     const { auth, credential, stats } = authenticationFixture();
     const fixtures = await seed(pool, vehicles, credential);
     const mixed = partnerModule ? await seedMixedRoutes(pool, db, fixtures, { issuer, issueCredential: credential }) : null;
-    if (roamingModules) mixed.roamingCosts = await seedRoamingCosts(db, fixtures.owners, roamingModules);
+    if (roamingModules) mixed.roamingCosts = await seedRoamingCosts(db, fixtures.owners, roamingModules,
+      { pagedExport: Boolean(reportModule) });
     const partnerEnergy = partnerModule ? new partnerModule.PartnerEnergyService(service, null) : null;
     probe?.wrap(service, db, partnerEnergy, telemetryDb);
     const telemetry = values.telemetry ? telemetryFixture(telemetryModules, db, service, {
@@ -664,24 +680,29 @@ async function scenario(cluster, name) {
           result = await Promise.allSettled([
             read(normalRate, enduranceSeconds, { ...options, schedule: httpSchedule }),
             telemetry.measure('normal', enduranceSeconds, { ...options, schedule: telemetrySchedule }),
-            ...(endurancePlanInterval === null ? [] : [measureEndurancePlans({
+            endurancePlanInterval === null ? undefined : measureEndurancePlans({
               request, fixtures, vehicles, db, runFleetPlanJob, solve: problem => solveFleet(problem, { python: values.python }),
               durationSeconds: enduranceSeconds, intervalSeconds: endurancePlanInterval,
               rehearseLostAck: values['endurance-plan-lost-ack'] ? rehearsals.lostAcknowledgement : undefined,
               rehearseLeaseTakeover: values['endurance-plan-lease-takeover'] ? rehearsals.leaseTakeover : undefined,
               ...options,
-            })]),
+            }),
+            reportModule ? measureEnduranceReports({
+              request, actors: fixtures.reportActors, makeRoamingCsvPart: reportModule.makeRoamingCsvPart,
+              durationSeconds: enduranceSeconds, intervalSeconds: enduranceReportInterval, ...options,
+            }) : undefined,
           ]);
         } finally {
           profiles.endurance = probe?.stop();
         }
         for (const completed of result) if (completed.status === 'rejected') throw completed.reason;
-        const [httpLoad, telemetryLoad, planWorkload] = result.map(completed => completed.value);
+        const [httpLoad, telemetryLoad, planWorkload, reportWorkload] = result.map(completed => completed.value);
         readSamples.push(httpLoad);
         telemetrySamples.push(telemetryLoad);
         enduranceEvidence.scheduleCompleted = !guard.signal.aborted
           && httpLoad.requests === httpLoad.plannedRequests && telemetryLoad.scheduled === telemetryLoad.planned;
         if (planWorkload) enduranceEvidence.planWorkload = planWorkload;
+        if (reportWorkload) enduranceEvidence.reportWorkload = reportWorkload;
         try {
           reconciliation = await telemetry.reconcile(request, fixtures, { streaming: true });
           const { rows: [footprint] } = await pool.query(`
@@ -729,7 +750,8 @@ async function scenario(cluster, name) {
     if (!readThresholdsPassed || telemetrySamples.some(sample => !sample.allObservationsCommitted)) process.exitCode = 2;
     if (peakEvidence?.scheduleCompleted === false || (endurance && !enduranceEvidence.scheduleCompleted)) process.exitCode = 2;
     if (enduranceEvidence?.storage.stopReason || enduranceEvidence?.readbackError
-      || (enduranceEvidence?.planWorkload && !enduranceEvidence.planWorkload.allIntervalsCompleted)) process.exitCode = 2;
+      || enduranceEvidence?.planWorkload?.allIntervalsCompleted === false
+      || enduranceEvidence?.reportWorkload?.allReportsCompleted === false) process.exitCode = 2;
   } finally {
     if (listener) await close(listener);
     await Promise.all(pools.map(currentPool => currentPool.end()));

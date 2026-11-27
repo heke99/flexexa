@@ -11,9 +11,36 @@ import { capacityTimings } from './capacity-timings.mjs';
 import { capacityAdmission } from './capacity-admission.mjs';
 import { capacityLoadSchedule, capacityTelemetrySchedule, enduranceReconnect, enduranceSegments } from './capacity-load-schedule.mjs';
 import { measureEndurancePlans } from './capacity-endurance-plans.mjs';
+import { measureEnduranceReports } from './capacity-endurance-reports.mjs';
 import { prepareCapacityPlanWorkerRehearsals } from './capacity-plan-worker-rehearsal.mjs';
 
 const unpack = token => JSON.parse(Buffer.from(token.split('.')[1], 'base64url'));
+
+test('a report with valid totals and altered frozen row provenance fails the endurance gate', async () => {
+  const period = { month: '2026-10', currency: 'SEK', documentCount: '1', publicEnergyWh: '1500',
+    publicCostExcludingVatMinor: '-14' };
+  const row = { evidenceId: 'fixture-evidence', revision: 1, startsAt: '1792836000000', endsAt: '1792839600000',
+    energyWh: '1500', publicCostExcludingVatMinor: '-14' };
+  const billing = { tenant: { id: 'fixture-account', roamingCost: { period, exportRows: [row] } } };
+  const result = await measureEnduranceReports({
+    actors: { billing }, signal: new AbortController().signal, started: performance.now(),
+    durationSeconds: 1, intervalSeconds: 1,
+    request: async () => ({ status: 200, body: { items: [{ ...period, closedAt: '2026-11-01T10:00:00Z' }] } }),
+    makeRoamingCsvPart: async ({ api }) => {
+      await api.request('detail-page-1');
+      await api.request('detail-page-2');
+      return { fileName: 'flexexa-roaming-2026-10.csv', next: null, count: 1n,
+        text: 'period,valuta,bevis_id,revision,start_utc,slut_utc,energi_wh,kostnad_exkl_moms_ore\r\n'
+          + '2026-10,SEK,fixture-evidence,2,2026-10-24T10:00:00.000Z,2026-10-24T11:00:00.000Z,1500,-14\r\n' };
+    },
+  });
+  assert.equal(result.attempted, 1);
+  assert.equal(result.accepted, 1);
+  assert.equal(result.completed, 0);
+  assert.equal(result.detailPages, 2);
+  assert.equal(result.failedStage, 'export');
+  assert.equal(result.allReportsCompleted, false);
+});
 
 test('endurance credentials renew while preserving authentication time, OAuth and the durable session', () => {
   let epochMs = 10_000;
