@@ -203,3 +203,7 @@ Laddrevision `3c9defd` kräver att den valda betalningen har ett bekräftat belo
 ### Indatagräns vid admininloggning
 
 Webbversion `e449fc8` kör på `dpl_FP57kfu1bkvJyrHXt8RMn878AEXD` för båda produktionsdomänerna. Samtliga 94 källfiler matchade skyddad preview. Adminrutten läser högst 8 KiB JSON och validerar formen före Auth eller mejlanrop. Lokalt produktionsbygge och HTTP-prov verifierade giltiga äldre lösenord, token och ägarlänk, samt noll anrop till beroenden för avvisat underlag. Typkontroll, lint och 143 tester passerade på releasebasen. Integrationsgrenen passerade 160 tester. Produktionskontrollen gav 400 med `no-store` för felaktig JSON, 415 för fel format, 403 för främmande origin, 401 för adminlista utan session och 200 för statistik. Det positiva inloggningsprovet använde lokala testberoenden. [Regressionsprov](../../scripts/web/verify-admin-login-input.mjs)
+
+### Vanlig utloggning i två webbläsarsessioner
+
+Den 27 november verifierades lokal utloggning på den skyddade Commerce-förhandsversionen `8f04fda` med ett disponibelt konto i `flexexa-dev`. Supabase visade två aktiva sessioner efter separata inloggningar och en efter att användaren valde **Logga ut** i det ena fönstret. Det separata Commerce-provet för **Logga ut alla** återstår.
