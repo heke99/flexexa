@@ -10,12 +10,14 @@ const applicant = {
  annual_miles: 0, privacy_ack: true, privacy_version: "applications-2026-11-02-v1",
 };
 const secret = "local-submit-fixture";
+const cronToken = "local-cron-fixture";
 const privateDetail = "unexpected-private-upstream-detail";
 const actions = [];
 const errors = [];
 const reply = (response, value, status = 200, headers = {}) => response
  .writeHead(status, { "Content-Type": "application/json", ...headers }).end(JSON.stringify(value));
 let upstream;
+let cleanupReceipt;
 const fixture = createServer(async (request, response) => {
  try {
   assert.equal(request.method, "POST");
@@ -26,6 +28,7 @@ const fixture = createServer(async (request, response) => {
   assert.equal(input.secret, secret);
   actions.push(input.action);
   if (input.action === "claim_email") return reply(response, null);
+  if (input.action === "cleanup") return reply(response, cleanupReceipt);
   assert.equal(input.action, "submit");
   assert.equal(input.data.email, applicant.email);
   assert.equal(input.data.is_test, false);
@@ -54,6 +57,7 @@ const child = spawn(process.execPath, [resolve("node_modules/next/dist/bin/next"
   ...process.env, NEXT_TELEMETRY_DISABLED: "1", VERCEL_ENV: "production", RESEND_API_KEY: "",
   FLEXEXA_SUPABASE_URL: "http://127.0.0.1:" + upstreamPort, FLEXEXA_SUPABASE_KEY: "fixture",
   FLEXEXA_WAITLIST_SECRET: secret,
+  CRON_SECRET: cronToken,
  },
 });
 const exited = once(child, "exit");
@@ -116,6 +120,17 @@ async function expectFailure(status, code, retryAfter = null) {
  await until(() => logs.includes(JSON.stringify({ event: "applications.failure", action: "submit", code, requestId: result.requestId })), code);
 }
 
+async function runCron(status, authorized = true) {
+ const response = await fetch(base + "/api/internal/application-emails", {
+  headers: authorized ? { Authorization: "Bearer " + cronToken } : {}, signal: AbortSignal.timeout(5_000),
+ });
+ const result = await response.json();
+ if (errors.length) throw errors[0];
+ assert.equal(response.status, status, JSON.stringify(result));
+ assert.equal(response.headers.get("cache-control"), "no-store");
+ return result;
+}
+
 try {
  await until(async () => {
   const response = await fetch(base + "/robots.txt", { signal: AbortSignal.timeout(500) }).catch(() => null);
@@ -169,9 +184,27 @@ try {
 
  await delay(200);
  assert.deepEqual(actions, Array(invalid.length + 4).fill("submit"));
- for (const privateValue of [privateDetail, applicant.email, secret]) assert.ok(!logs.includes(privateValue));
+ actions.length = 0;
+ assert.deepEqual(await runCron(401, false), { error: "Nekad åtkomst" });
+ assert.deepEqual(actions, []);
+ const invalidCleanupReceipts = [null, [], false, {}, { ok: false }, { ok: "true" }, { error: privateDetail }];
+ for (const receipt of invalidCleanupReceipts) {
+  cleanupReceipt = receipt;
+  const { requestId, ...result } = await runCron(502);
+  assert.match(requestId, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(result, { error: "Kön kräver nytt försök" });
+  await until(() => logs.includes(JSON.stringify({ event: "applications.failure", action: "cron", code: "INVALID_CLEANUP_RECEIPT", requestId })), "No cron failure log");
+ }
+ assert.deepEqual(actions, Array(invalidCleanupReceipts.length).fill("cleanup"));
+ assert.ok(!logs.includes("applications.cron.completed"));
+ cleanupReceipt = { ok: true };
+ assert.deepEqual(await runCron(200), { processed: 0 });
+ assert.deepEqual(actions.slice(-2), ["cleanup", "claim_email"]);
+ await until(() => logs.includes(JSON.stringify({event:"applications.cron.completed",processed:0})), "No successful cron log");
+
+ for (const privateValue of [privateDetail, applicant.email, secret, cronToken]) assert.ok(!logs.includes(privateValue));
  assert.deepEqual(errors, []);
- console.log("Production Next application submission: bounded UTF-8 upload; safe input errors; new and duplicate acknowledged; quota and invalid receipts never claim email; safe 429/502/503 correlation.");
+ console.log("Production Next application submission and cron: bounded input, safe receipt failures, and email queue reached only after positive acknowledgement.");
 } finally {
  if (child.exitCode === null) {
   child.kill("SIGTERM");
