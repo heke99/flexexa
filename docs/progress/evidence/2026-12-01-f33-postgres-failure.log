@@ -1,0 +1,6 @@
+PASS: boundaries, duplicate, secret, owner, suspended, anon, retry, stale worker, idempotency expiry; rolled back
+PASS: isolated simulator claim, retained global cron, and service-only grants; rolled back
+{ server_version: '17.6' }
+Concurrent PostgreSQL scope uses SKIP LOCKED, with lease rolled back.
+F-33: PostgreSQL 23514 -> Edge -> Next 503 no-store; request/log IDs match; private SQL detail absent; zero durable changes on failure; retry saved once.
+Built Next preview, actual old/new Edge and disposable PostgreSQL: stale Edge sends nothing; exact simulator sent and finished once; ordinary and stale other test untouched; ordinary preview stays queued.

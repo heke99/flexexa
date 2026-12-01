@@ -111,6 +111,14 @@
     {"id": 13, "status": "planned", "note": "Not delivered or approved."}
   ],
   "assessments": [
+    {
+      "point_id": "S02-9f8597e163d40159-1",
+      "status": "partial",
+      "evidence_ids": [
+        "local-application-sql-failure-2026-12-01"
+      ],
+      "note": "Application SQL failures share a correlation ID between the HTTP response and log. Causation IDs and the other domains remain open."
+    },
   {
     "point_id": "S28-00f2feeff8e06e9e-1",
     "status": "partial",
@@ -424,6 +432,27 @@
   }
 ],
   "evidence": [
+    {
+      "id": "local-application-sql-failure-2026-12-01",
+      "source_sha256": "5b1f7abdbff8c291082f9b48be5a1713ac910098898dc654115a13c82b7d687e",
+      "implementation_sha256": "dc4a1d61d8c97173c5877f97e459a24619fe2cee6e2d2310349a78756670d1ac",
+      "checked_at": "2026-12-01T16:18:31Z",
+      "reviewed_by": "Codex local run and scope review",
+      "checks": [
+        {
+          "kind": "local",
+          "head_sha": "339ef58957f284942ea6ddd91106fe986d24d493",
+          "conclusion": "success",
+          "command": "Run the production Next build and current Edge routing against disposable PostgreSQL 17.6 with a targeted SQL CHECK failure, then retry.",
+          "reference": "docs/progress/evidence/2026-12-01-f33-postgres-failure.log",
+          "sha256": "3298b16d9629e014543e971b3fd58a1df13fa10e81aedef2f2d329b00c8345db"
+        }
+      ],
+      "covers": [
+        "S02-9f8597e163d40159-1"
+      ],
+      "note": "Only the application POST error and retry path were exercised. An isolated HTTP adapter used the real SQL RPC and an actual PostgreSQL constraint."
+    },
     {
       "id": "energy-ecr-ecs-readback-2026-11-26",
       "source_sha256": "5b1f7abdbff8c291082f9b48be5a1713ac910098898dc654115a13c82b7d687e",
