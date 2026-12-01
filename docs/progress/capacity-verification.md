@@ -546,3 +546,13 @@ Auth-provet hittade även ett ordningsfel i global utloggning. På tidigare kod 
 ### WAL-kompression i ett separat mätprov
 
 Fyra körningar på PostgreSQL 18.6 och laddrevision `bd44a12` jämförde `wal_compression` av och `pglz` med 12 000 resurser. `fsync`, `full_page_writes` och `synchronous_commit` var aktiva i båda fallen. Första skrivomgången efter checkpoint genererade cirka 17,0 MB WAL utan kompression och 13,4 MB med `pglz`, cirka 21 procent mindre. I senare omgångar var skillnaden liten. Samtliga fyra körningar stämde av 48 000 rader och 318 024 000 Wh. Telemetritabell och index tog lika mycket plats. Provet mätte genererad WAL och gav inget nytt värde för högsta samtidiga lagringsbehov. Dygnsprovets förkontroll ligger därför kvar på 9 557 MiB. Prov mot `/workspace`, `/tmp` och `/dev/shm` gav 418, 516 respektive 9 003 MiB ledigt. Alla 20 lokala profil- och lagringsprov passerade. [Mätresultat](/tmp/f01-wal-compression.0Gclug/result.json)
+
+### Slutavstämning av det lokala dygnsprovet
+
+Verktyget `scripts/quality/capacity-endurance-readback.mjs` läser både körledarens slutstatus och den råa rapporten. Det kontrollerar 8 760 000 planerade HTTP-försök, 20 106 000 telemetriobservationer, trösklar per fas, databasens avstämning och samtliga fyra jobblaster. Det lämnar provet öppet när slutstatusen saknas. Kod 0 anger godkänd lokal körning, kod 2 visar underkänd slutavstämning och kod 3 anger att slutstatus saknas.
+
+```sh
+node scripts/quality/capacity-endurance-readback.mjs "$run_directory" "$charging_revision"
+```
+
+En syntetisk godkänd rapport passerade verifieraren. En saknad telemetriobservation och ett fel i körledarens slutstatus avvisades separat. Körverktygets beslut gäller det koncentrerade lokala dygnsprovet.
