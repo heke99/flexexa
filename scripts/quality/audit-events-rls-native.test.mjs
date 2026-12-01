@@ -97,6 +97,7 @@ test('F-06 audit policy consolidation preserves two tenant and platform authorit
   const fixture = await readFile(new URL('./test-support/audit-events-rls-fixture.sql', import.meta.url), 'utf8');
   const candidate = await readFile(new URL('../../supabase/rehearsals/consolidate-audit-read.sql', import.meta.url), 'utf8');
   const roleProbe = await readFile(new URL('../../supabase/rehearsals/verify-audit-read-roles.sql', import.meta.url), 'utf8');
+  const preflightSQL = await readFile(new URL('../../supabase/rehearsals/audit-read-preflight.sql', import.meta.url), 'utf8');
   await db.query(fixture);
   t.diagnostic(`PostgreSQL ${(await db.query('SHOW server_version')).rows[0].server_version}`);
   const { a, b, platform, permission, tenantA, tenantB, admin, dual, service, outsider } = await setup(db);
@@ -211,6 +212,37 @@ test('F-06 audit policy consolidation preserves two tenant and platform authorit
         `F-06 audit ${state} passed two tenants, platform session and role, revocation and fixture rollback without Auth writes`,
       ]);
     } finally { db.off('notice', onNotice); }
+  });
+  await t.test('read-only preflight distinguishes a real AAL2 test session from local role claims', async () => {
+    const preflight = async () => {
+      await db.query('BEGIN READ ONLY');
+      try { return (await db.query(preflightSQL)).rows[0].audit_preflight; }
+      finally { await db.query('ROLLBACK'); }
+    };
+    const before = await preflight();
+    assert.deepEqual(before.policies.map(policy => policy.name), ['audit_events_authorized_read', 'platform_audit_read']);
+    assert.equal(before.marked_active_tenants, 2);
+    assert.equal(before.marked_tenant_active_human_memberships, 3);
+    assert.equal(before.marked_tenant_audit_events, 2);
+    assert.equal(before.marked_platform_audit_events, 0);
+    assert.equal(before.active_human_platform_admins, 2);
+    assert.equal(before.human_platform_admins_with_verified_totp, 0);
+    assert.equal(before.human_platform_admins_with_active_aal2_session, 0);
+    assert.equal(before.authenticated_can_read_audit, true);
+    assert.equal(before.anon_can_read_audit, false);
+    await db.query("INSERT INTO auth.mfa_factors VALUES(gen_random_uuid(),$1,'totp','verified')", [admin.id]);
+    await db.query("UPDATE auth.sessions SET aal='aal2' WHERE id=$1", [admin.session]);
+    try {
+      const after = await preflight();
+      assert.equal(after.human_platform_admins_with_verified_totp, 1);
+      assert.equal(after.human_platform_admins_with_active_aal2_session, 1);
+      await db.query("UPDATE auth.sessions SET not_after=clock_timestamp()-interval '1 minute' WHERE id=$1", [admin.session]);
+      assert.equal((await preflight()).human_platform_admins_with_active_aal2_session, 0);
+    } finally {
+      await db.query("UPDATE auth.sessions SET aal='aal1',not_after=NULL WHERE id=$1", [admin.session]);
+      await db.query('DELETE FROM auth.mfa_factors WHERE user_id=$1', [admin.id]);
+    }
+    assert.deepEqual(await preflight(), before);
   });
   const original = await catalog(), intact = await databaseState();
   assert.equal(original.length, 2);
