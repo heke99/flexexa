@@ -4,6 +4,7 @@ Datum: 2026-11-01. Repo: heke99/flexexa. Marknad: Sverige. Domän: flexexa.com.
 
 ## Dokumentkarta och auktoritet
 
+- [Samlad fyndlista och byggplan för Flexexa](https://github.com/heke99/charging-subscription/blob/main/docs/audit/Flexexa_samlad_fyndlista_och_byggplan_2026-12-01.md) innehåller rättningar, byggpaket och slutprov. Planen finns i laddrepot och kräver repoåtkomst.
 - [Aktuell masterplan för återstående arbete](FLEXEXA_MASTERPLAN_2026-11-26.md) samlar fyra arbetspaket, F-01–F-44 och kvarvarande verifiering fram till produktion.
 - [Produktplan 2026-11-01](FLEXEXA_MASTERPLAN_2026-11-01.md) anger laddabonnemang, gemensam webb/PWA, ett projekt utan monorepo och krav FX-001–016.
 - [Reviderad byggordning 2026-11-22](FLEXEXA_REVISED_BUILD_ORDER_2026-11-22.md): företagsåtkomst, första laddpilot, R42–R58 och kapacitetskrav. Den namnger `heke99/charging-subscription` som bas för befintliga ladd-, kund- och ekonomiflöden.
