@@ -54,6 +54,32 @@ test('public totals remain service scoped and access-token context is ignored', 
  assert.deepEqual(await response.json(),{count:93,remaining:907});
 });
 
+test('simulator email claims use a separate RPC and never fall back to the global queue', async t => {
+ const email = 'delivered+scope-test@resend.dev';
+ let dbStatus = 404;
+ const calls = t.mock.method(globalThis, 'fetch', async (url, options) => {
+  assert.equal(options.headers.Authorization, 'Bearer ' + service);
+  if (url.endsWith('/flexexa_claim_application_test_email')) {
+   assert.deepEqual(JSON.parse(options.body), { p_secret: secret, p_email: email });
+   return Response.json(null, {status: dbStatus});
+  }
+  assert.equal(url, db+'/rest/v1/rpc/flexexa_applications');
+  assert.deepEqual(JSON.parse(options.body), { p_action: 'claim_email', p_secret: secret, p_data: {} });
+  return Response.json(null);
+ });
+ for (const invalid of [{}, {email: 'ordinary@example.invalid'}, {email: 'bounced@resend.dev'}, {email, extra: true}]) {
+  assert.equal((await handleApplications(request('claim_test_email', undefined, invalid))).status, 400);
+ }
+ assert.equal(calls.mock.callCount(), 0);
+ const unavailable = await handleApplications(request('claim_test_email', undefined, {email}));
+ assert.equal(unavailable.status, 503);
+ assert.equal(calls.mock.callCount(), 1);
+ dbStatus = 200;
+ assert.equal(await (await handleApplications(request('claim_test_email', undefined, {email}))).json(), null);
+ assert.equal(await (await handleApplications(request('claim_email'))).json(), null);
+ assert.equal(calls.mock.callCount(), 3);
+});
+
 test('gateway preserves retry seconds on 429 without exposing the upstream response', async t=>{
  let retry = '25';
  t.mock.method(globalThis,'fetch',async()=>Response.json({internal:'fixture'}, {

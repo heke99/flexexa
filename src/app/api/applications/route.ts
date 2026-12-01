@@ -83,10 +83,15 @@ export async function POST(request: Request) {
       !("created" in result) || typeof result.created !== "boolean") {
    throw new ApplicationError("INVALID_APPLICATION_RECEIPT", 502);
   }
-  after(async () => {
-   try { await sendPendingEmails(); }
-   catch (error) { reportApplicationFailure("application_email_queue", error); }
-  });
+  // Preview may share the production database. Leave ordinary jobs to cron.
+  if (isTest || process.env.VERCEL_ENV !== "preview") {
+   after(async () => {
+    try {
+     if (isTest) await sendPendingEmails(1, data.email);
+     else await sendPendingEmails();
+    } catch (error) { reportApplicationFailure("application_email_queue", error); }
+   });
+  }
   return NextResponse.json({
    ok: true,
    message: "Tack! Om mejladressen inte redan är registrerad har din ansökan sparats. Bekräftelsen skickas till din mejladress. Kontrollera även skräpposten.",

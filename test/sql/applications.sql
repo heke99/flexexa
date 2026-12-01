@@ -163,3 +163,73 @@ end;
 $simulator$;
 rollback;
 select 'PASS: labelled preview simulator, boxed recipient, deduplication and unchanged totals; rolled back' as result;
+
+begin;
+do $scope$
+declare
+ capability text := current_setting('flexexa.test_secret');
+ fixture text := 'delivered+scope-selected@resend.dev';
+ other text := 'delivered+scope-other@resend.dev';
+ ordinary text := 'scope-ordinary@example.invalid';
+ legacy text := 'delivered@resend.dev';
+ request jsonb := '{"first_name":"Tekniskt","last_name":"Test","annual_miles":1500,"car":"Testbil","privacy_version":"applications-2026-11-02-v1","network_hash":"scope-fixture"}';
+ claim jsonb;
+begin
+ if has_function_privilege('anon', 'public.flexexa_claim_application_test_email(text,text)', 'EXECUTE')
+ or has_function_privilege('authenticated', 'public.flexexa_claim_application_test_email(text,text)', 'EXECUTE')
+ or not has_function_privilege('service_role', 'public.flexexa_claim_application_test_email(text,text)', 'EXECUTE') then
+  raise exception 'Unexpected scoped claim grants';
+ end if;
+ perform public.flexexa_applications('submit', capability, request||jsonb_build_object('email',ordinary));
+ perform public.flexexa_applications('submit', capability, request||jsonb_build_object('email',fixture,'is_test',true));
+ perform public.flexexa_applications('submit', capability, request||jsonb_build_object('email',other,'is_test',true));
+ -- Old records may predate the simulator-domain restriction.
+ with prior as (
+  insert into flexexa_acquisition.applications(email,first_name,last_name,annual_miles,car,position,offer_group,privacy_version)
+  values(legacy,'Gammal','Ansökan',1500,'Testbil',900,'first_1000','applications-2026-11-02-v1') returning id
+ ) insert into flexexa_acquisition.email_jobs(application_id,payload)
+ select id,jsonb_build_object('to',jsonb_build_array(legacy)) from prior;
+ update flexexa_acquisition.email_jobs j set next_attempt_at=now()-interval '1 hour'
+ from flexexa_acquisition.applications a where a.id=j.application_id and a.email=ordinary;
+ update flexexa_acquisition.email_jobs j set first_attempt_at=now()-interval '1 day'
+ from flexexa_acquisition.applications a where a.id=j.application_id and a.email=other;
+
+ set local role service_role;
+ begin
+  perform public.flexexa_claim_application_test_email('wrong',fixture);
+  raise exception 'Definer approved the wrong capability';
+ exception when insufficient_privilege then null; end;
+ begin
+  perform public.flexexa_claim_application_test_email(capability,ordinary);
+  raise exception 'Definer approved an ordinary recipient';
+ exception when invalid_parameter_value then null; end;
+ claim := public.flexexa_claim_application_test_email(capability,'delivered+scope-missing@resend.dev');
+ if claim is distinct from 'null'::jsonb then raise exception 'Missing fixture reached another queue entry'; end if;
+ claim := public.flexexa_claim_application_test_email(capability,legacy);
+ if claim is distinct from 'null'::jsonb then raise exception 'Scoped claim selected a historical ordinary job'; end if;
+ claim := public.flexexa_claim_application_test_email(capability,fixture);
+ if claim->'payload'->'to' is distinct from jsonb_build_array(fixture) or claim->>'claim_token' is null then
+  raise exception 'Scoped claim did not select the fixture';
+ end if;
+ if public.flexexa_claim_application_test_email(capability,fixture) is distinct from 'null'::jsonb then
+  raise exception 'Second scoped claim acquired an active lease';
+ end if;
+ if public.flexexa_applications('finish_email',capability,claim||'{"outcome":"sent","provider_id":"fixture-scope"}') is distinct from '{"updated":1}'::jsonb then
+  raise exception 'Scoped claim could not be finished by the existing queue';
+ end if;
+ reset role;
+
+ if (select count(*) from flexexa_acquisition.email_jobs j join flexexa_acquisition.applications a on a.id=j.application_id
+  where a.email in (other,ordinary,legacy) and j.state='pending' and j.attempts=0 and j.claim_token is null) <> 3 then
+  raise exception 'A scoped claim changed another queue entry';
+ end if;
+ set local role service_role;
+ claim := public.flexexa_applications('claim_email',capability);
+ if claim->'payload'->'to' is distinct from jsonb_build_array(ordinary) then
+  raise exception 'Global cron did not retain ordinary delivery semantics';
+ end if;
+ reset role;
+end;
+$scope$;
+rollback;
+select 'PASS: isolated simulator claim, retained global cron, and service-only grants; rolled back' as result;

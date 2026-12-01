@@ -2,7 +2,7 @@ import "server-only";
 import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
 export function settings(){const url=process.env.FLEXEXA_SUPABASE_URL;const key=process.env.FLEXEXA_SUPABASE_KEY;const secret=process.env.FLEXEXA_WAITLIST_SECRET;if(!url||!key||!secret)throw Error("APPLICATIONS_NOT_CONFIGURED");return {url,key,secret};}
-type ServerAction = "stats" | "submit" | "claim_email" | "finish_email" | "cleanup";
+type ServerAction = "stats" | "submit" | "claim_email" | "claim_test_email" | "finish_email" | "cleanup";
 type AdminAction = "owner_login" | "admin_list" | "platform_inventory";
 
 export class ApplicationError extends Error {
@@ -119,16 +119,20 @@ function parseEmailClaim(value: unknown) {
      typeof subject !== "string" || !subject.trim() || /[\p{Cc}\p{Cs}]/u.test(subject) ||
      typeof text !== "string" || !text.trim()) return null;
  // Keep the serialized payload unchanged when retrying under the same provider key.
- return { id, claim_token, payload };
+ return { id, claim_token, payload, recipient: to[0] };
 }
 
-export async function sendPendingEmails(max = 5) {
+export async function sendPendingEmails(max = 5, testRecipient?: string) {
  let sent = 0;
  for (let i = 0; i < max; i++) {
-  const claim = await rpc<unknown>("claim_email");
+  const claim = testRecipient === undefined
+   ? await rpc<unknown>("claim_email")
+   : await rpc<unknown>("claim_test_email", { email: testRecipient });
   if (claim === null) break;
   const job = parseEmailClaim(claim);
-  if (!job) throw new ApplicationError("INVALID_EMAIL_CLAIM", 502);
+  if (!job || (testRecipient !== undefined && job.recipient !== testRecipient)) {
+   throw new ApplicationError("INVALID_EMAIL_CLAIM", 502);
+  }
 
   let outcome = "retry";
   let error = "TRANSPORT_UNCERTAIN";
