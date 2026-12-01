@@ -339,3 +339,19 @@ Exakt frontend `9ad8313` och Commerce `0654bf8` passerade sammansatt lokalt mobi
 Kundprovet är återkörbart genom laddrepo `46767c4`. Standardläget provar GoTrue och Commerce. Det valbara webbläsarläget kör Next och två separata Chromium-profiler mot isolerad databas. [Körinstruktion](../../../charging-subscription/docs/verification/F08_LOCAL_CUSTOMER_PREVIEW.md)
 
 Worker `b69bf82` verifierar betald fakturaallokering, Stripe-läge och exakt PaymentIntent före riskspärr av order. Releasebasen `d0ef63b` fick 134 riktade och 25 PostgreSQL-prov. Båda CloudFormation-planerna bytte enbart kodobjekt. Båda stackarna nådde `UPDATE_COMPLETE` och aktiv kodhash matchade respektive verifierat arkiv. Sandbox gav 200 för databasen och skrivskyddad Stripe-kontroll. Produktion visade aktiv worker och en slutförd ordinarie körning utan loggade fel i avläst intervall. Det betalda v5-förnyelseprovet behöver fortfarande rätt sandboxpris och testklockans livscykel.
+
+### Förutsättningar för de återstående värdproven
+
+Laddrepo `626444c` innehåller en skrivskyddad förkontroll för engångskunden. Värdprovet gav noll i samtliga 34 kontrollräkningar och verifierade att efterkontrollen kräver exakt Auth-, principal- och konto-ID. En behörig Auth Admin-operatör kan skapa en bekräftad identitet, återkalla den efter provet och verifiera raderingen. Den tillgängliga connectorn exponerar ingen sådan livscykel.
+
+Stripe Dashboard i rätt sandbox erbjuder visning, flytt och avslut av simuleringar. Den tillgängliga connectorn stöder fortfarande bara skapande av testklockor, och den kontrollerade Dashboard-vägen krävde inloggning. [Stripe-testklockor](https://docs.stripe.com/billing/testing#simulations)
+
+Den skyddade adminpreviewn saknade grenbundna inställningar för Auth, databas och mejl. Det lokala GoTrue-provet passerade för AAL1, TOTP, AAL2, inventering, återkallelse och städning. Värdens mejlkö läser en global kö även vid ett märkt testinskick. Kör positivt värdprov med isolerad kö eller en avgränsad hämtning av testjobbet.
+
+Samma koncentrerade 780-sekundersprofil kördes om på oförändrade revisioner. Den gav 197 985 väntade HTTP-utfall av 198 000 schemalagda. Lastgeneratorn tappade 15 anrop i minut nio och körningen gav exit 2. Högsta läs-p95 var 71,3 ms. Samtliga 413 400 telemetriobservationer och vardera 13 planjobb, exporter, CDR-importer och betalningscykler stämdes av. Den samlade konkurrerande CPU-tiden var lägre än i första körningen. Nolltappskrav och dygnsprov är öppna. [Mätresultat](evidence/2026-12-01-full-peak-retry.json)
+
+Simulatoruppgiften `edbaa4e` passerade två lokala prov med officiell GoTrue 2.199.0, två separata verifierade användare och isolerad PostgreSQL 18.6. Disponerade data gav en start, ett stopp, 500 Wh, 0 kW och inga öppna kommandon. Främmande köposter förblev orörda. Exakt identifierade Auth-, Commerce- och telemetrirader var noll efter städning. Värdprovet behöver fortfarande godkänd disponibel identitet och städkanal.
+
+Webbrevision `ab0be7c` skiljer previewns simulatormejl från den ordinarie mejlkön. Den nya tjänstebundna RPC:n kan hämta exakt den konfigurerade mottagarens testjobb. Byggd Next, gammal och ny Edge-funktion och isolerad PostgreSQL 17.6 verifierade att äldre backend avvisar det nya anropet utan att falla tillbaka på ordinarie kö, och att ny backend kvitterar exakt ett simulerat mejl. Andra jobb förblev orörda. Kandidaten är lokalt verifierad och väntar på avsedd previewkonfiguration och värdtest.
+
+Kapacitetsrevision `d2fa012` registrerar tidsförskjutningar för första och sista tappade anrop per mätfönster. Belastningsgränser och acceptanskrav är oförändrade. 25 riktade prov passerade. Vid omprovets tappminut observerades samtidig CPU-strypning och annan processlast. Nuvarande mätning fastställer ingen ensam orsak.
