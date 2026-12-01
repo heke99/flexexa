@@ -42,6 +42,20 @@ Pinned full CI, real AWS planning and actual authorized main apply remain requir
 for their respective acceptance claims. Exact CI/merge evidence is recorded in
 PR #48 and its separate main projection; this file does not pre-certify them.
 
+## Ny avläsning av utvecklingsmiljön 26 november 2026
+
+Den tidigare avläsningen från 10 september beskrev tiden före den dokumenterade körningen som skapade 52 resurser. Vid laddreleasen 5 november var alla 52 resurser oförändrade i den sparade planen. AWS avläsning 26 november bekräftade följande i kontot `938095765653` i `eu-north-1`. [Historisk laddrelease](charging-staging-release-20261105.md#infrastructure-controls)
+
+| Kontroll | AWS-svar |
+| --- | --- |
+| EC2-nät | `flexexa-dev-vpc` är tillgänglig med CIDR `10.40.0.0/16`. Två publika och två privata subnät ligger över två zoner. Automatisk publik IPv4 är av för alla fyra. De två privata routningstabellerna har en aktiv NAT-väg och den tillgängliga S3-gatewayen. |
+| ECS | `flexexa-dev` är `ACTIVE` med Container Insights på. `flexexa-dev-charging-api`, `flexexa-energy-sandbox-api` och `flexexa-energy-sandbox-worker` har vardera en körande uppgift av en önskad. |
+| ECR och CloudWatch Logs | Alla sju förväntade repo är immutabla med pushskanning och AES256. Motsvarande sju logggrupper har 30 dagars lagring. |
+| S3 | `raw`, `audit` och `settlement` har versionering, AES256, ägarstyrd åtkomst och alla fyra spärrar för publik åtkomst. `HeadObject` på `flexexa/dev/foundation.tfstate` i den konfigurerade bucketen gav AES256 och ändringstid `2026-11-05T19:54:47Z`. |
+| IAM | Registrerad OIDC-utfärdare är `token.actions.githubusercontent.com`. En lokal läsidentitet för en ny OpenTofu-plan behöver fortfarande ordnas. |
+
+Kontrollen använde `DescribeVpcs`, `DescribeSubnets`, `DescribeRouteTables`, `DescribeVpcEndpoints`, `DescribeClusters`, `DescribeServices`, `DescribeRepositories`, `DescribeLogGroups`, S3:s konfigurations- och metadataanrop samt `ListOpenIDConnectProviders`. En färsk lokal OpenTofu-plan mot värdtillståndet och acceptans av övriga värdtjänster återstår.
+
 ## Skill routing / impact
 
 Activated: flexexa-aws-opentofu, flexexa-impact-analysis,

@@ -1,0 +1,18 @@
+08bac09bcc19e3f5e1b6d9728007938d5ced11db
+PostgreSQL 18.6 isolated loopback, synthetic application records
+PASS 20261102103404_application_admin_alias_fix.sql: application, linked mail and event 12-month age limit, two-day network bucket age limit, strict boundary, repeat cleanup and zero persisted fixture applications.
+PASS 20261126103000_application_simulator_recipient.sql: application, linked mail and event 12-month age limit, two-day network bucket age limit, strict boundary, repeat cleanup and zero persisted fixture applications.
+✔ blank mileage is not an explicit zero (1.226814ms)
+✔ normalizes identity and keeps additional marketing opt-in separate (0.188312ms)
+✔ rejects missing privacy acknowledgment, stale policy and malformed fields (0.290004ms)
+✔ normalizes multilingual text and preserves valid supplementary characters (0.332818ms)
+✔ rejects retained control characters and lone surrogates before storing input (0.244265ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 94.022577
+08bac09bcc19e3f5e1b6d9728007938d5ced11db

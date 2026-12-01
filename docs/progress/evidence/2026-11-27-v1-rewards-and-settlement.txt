@@ -1,0 +1,45 @@
+1f9fbf37daceb105edb8ba1405c98c62bd8b556d
+v24.19.0
+Run scope: three isolated loopback PostgreSQL 18.6 charging_test databases (embedded-postgres 18.6.0-beta.19), synthetic provider and companies, no live payouts.
+✔ ended contract freezes one customer payout and balanced journal; closed replay sends no second refund (1675.243573ms)
+✔ pending/failed refund never clears customer credit (93.967129ms)
+✔ refund confirmation can resume after pending without creating another refund (24.908428ms)
+✔ closing payout cannot spend funds allocated to another invoice (13.87017ms)
+✔ late confirmation of a known refund opens a separate adjustment window (10.379623ms)
+✔ a lost adjustment attempt retains its clock and key and requires reconciliation after expiry (15.588869ms)
+✔ an old worker can leave a pending adjustment after migration without reopening its expired window (8.472823ms)
+✔ retry migration keeps recorded adjustment clocks and backfills only legacy pending rows (21.379324ms)
+✔ active local/provider contract, unsettled invoices, wrong customer/payment and changed balance prevent writes (33.236795ms)
+✔ uncertain aged refund cannot be issued with an expired idempotency key (5.090287ms)
+✔ lost balance response is recovered from provider ledger without a duplicate adjustment (9.40034ms)
+✔ lost refund response retries with the original provider idempotency key (9.888619ms)
+✔ wrong payment environment and wrong payment recipient are rejected before refund (15.126919ms)
+✔ cross-account read and API mutation are denied; frozen binding cannot be changed by worker (10.177221ms)
+✔ live payout execution and preparation stay disabled (0.157476ms)
+✔ runtime refuses live, missing opt-in and invalid modes before database access (0.162873ms)
+✔ 0%, 100% and fractional shares use verified net with conserved integer öre (1.054957ms)
+✔ unverified fees and absent mandate hold allocation (0.104997ms)
+✔ reject negative, oversized, backdated and gross policies (0.319097ms)
+✔ snapshot is independent and policy changes cannot produce a second earning identity (0.152048ms)
+✔ reward simulation: native-capable concurrent capacity, immutable net share, balanced revisions, no real payout and exact cleanup (806.764818ms)
+✔ a Rewards relationship change fences commitments and preserves the earlier recipient (434.473813ms)
+✔ reconciles home credits and surcharge against simulated sessions (1.213463ms)
+✔ suppresses surcharge below threshold and when disabled (0.281441ms)
+✔ rejects duplicate sessions, unverified readings and missing reference price (0.471004ms)
+✔ only configured channels enter the surcharge and rounding happens once per line (0.142413ms)
+✔ includes the first instant of a period and returns invoice provenance (0.202763ms)
+✔ excludes the first instant of the following period (0.085548ms)
+✔ rejects a reading attributed to another subscription (0.13381ms)
+✔ detects replayed source references even with a different internal ID (0.067521ms)
+✔ distinguishes identical references from distinct sources (0.119198ms)
+✔ rejects missing provenance and invalid period bounds (0.134241ms)
+✔ empty periods create no charge or credit (0.08035ms)
+✔ owner surcharge example uses the positive excess over 135 ore ex VAT (0.073199ms)
+ℹ tests 34
+ℹ suites 0
+ℹ pass 34
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2043.696287

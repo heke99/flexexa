@@ -1,0 +1,41 @@
+Flexexa revision: 35ac02ca7d19643348de7b0ef601693b6c0f9efe
+Charging fixtures revision: 86622d8120e6c0bbbed257a746a07d9020a7868f
+Node version: v24.19.0
+
+Command
+FLEXEXA_CHARGING_CHECKOUT=/workspace/charging-subscription node --test scripts/quality/audit-events-rls-native.test.mjs scripts/quality/capacity-endurance.test.mjs scripts/quality/capacity-profile.test.mjs
+
+▶ F-06 audit policy consolidation preserves two tenant and platform authorities with live revocation
+  ✔ separate hosted policy definitions (47.666616ms)
+  ✔ combined policy (28.365086ms)
+  ✔ restored policies (40.609111ms)
+✔ F-06 audit policy consolidation preserves two tenant and platform authorities with live revocation (993.878324ms)
+ℹ PostgreSQL 18.6
+✔ endurance credentials renew while preserving authentication time, OAuth and the durable session (16.79075ms)
+✔ bounded and exact latency recorders retain counts and report their known percentile range (1.143589ms)
+✔ unavailable scratch storage stops the schedule before issuing a request (4.090612ms)
+✔ 24-hour preflight rejects the previously insufficient volume and short samples retain the long-run floor (4.238363ms)
+✔ storage-stopped evidence calibrates storage and preserves all recorded losses (0.377735ms)
+✔ storage guard preserves the reserve plus the largest decline seen between checks (30.007755ms)
+✔ finishing waits for a pending guard probe and checks again after readback (2.064896ms)
+✔ readback can update minimum storage after an endurance schedule stop (0.296002ms)
+✔ a read threshold or required denial failure rejects a completed capacity sample (0.159318ms)
+✔ load admission yields once in an overdue full queue and accounts for any remaining drop (0.75588ms)
+✔ the contractual peak replaces normal traffic on one fixed endurance clock (1.728483ms)
+✔ mixed admission keeps absolute minutes, phase drops, and unreached work after the deadline (0.190505ms)
+✔ lost worker acknowledgement rehearsal refuses a nonlocal or nonfixture database before creating roles (0.866325ms)
+✔ an unverified worker acknowledgement rehearsal fails the endurance plan result without fallback (0.696781ms)
+✔ distributed uses distinct active vehicles, variable sites and the right tenant boundaries (27.629696ms)
+✔ concentrated uses distinct active vehicles, variable sites and the right tenant boundaries (28.236528ms)
+✔ quick uses distinct active vehicles, variable sites and the right tenant boundaries (1.372942ms)
+✔ test principals retain separate product access and platform scope (0.66262ms)
+✔ session history spans all 12 billing periods with stable IDs and cross-period late costs (3.239841ms)
+✔ profile preserves proposed rates, durations, and gates measured in canonical units (0.108883ms)
+ℹ tests 24
+ℹ suites 0
+ℹ pass 24
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1071.205767
