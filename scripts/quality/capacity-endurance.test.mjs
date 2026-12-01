@@ -266,12 +266,17 @@ test('load admission yields once in an overdue full queue and accounts for any r
   assert.equal(admission.shouldYield(1, false), true);
   assert.equal(admission.shouldYield(1, false), false);
   admission.record(60_000, 850, 1, true);
-  assert.deepEqual(admission.summary(), { admitted: 1, finished: 1, droppedByScheduledMinute: { '2': 1 },
+  admission.record(60_003.333, 852.334, 1, false);
+  admission.record(60_006.666, 851.003, 1, false);
+  assert.deepEqual(admission.summary(), { admitted: 1, finished: 1, droppedByScheduledMinute: { '2': 3 },
     admissionByScheduledMinute: [
       { minute: 1, scheduled: 1, admitted: 1, finished: 1, dropped: 0, capacityYields: 1, admittedAfterYield: 1,
         maxAdmissionLagMs: 800 },
-      { minute: 2, scheduled: 1, admitted: 0, finished: 0, dropped: 1, capacityYields: 1, admittedAfterYield: 0,
-        maxAdmissionLagMs: 850 },
+      { minute: 2, scheduled: 3, admitted: 0, finished: 0, dropped: 3, capacityYields: 1, admittedAfterYield: 0,
+        maxAdmissionLagMs: 852.3, dropOffsetsMs: {
+          first: { scheduled: 60_000, observed: 60_850 },
+          last: { scheduled: 60_006.7, observed: 60_857.7 },
+        } },
     ] });
 });
 

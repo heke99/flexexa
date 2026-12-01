@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 export const pendingLoadLimit = 400;
+const tenth = milliseconds => Math.round(milliseconds * 10) / 10;
 
 export function capacityAdmission(limit = pendingLoadLimit, plannedWindows) {
   const emptyWindow = (minute, phase) => ({ minute, ...(phase ? { phase } : {}),
@@ -28,8 +29,12 @@ export function capacityAdmission(limit = pendingLoadLimit, plannedWindows) {
       const sample = windows.get(key);
       sample.scheduled += 1;
       if (yielded) sample.capacityYields += 1;
-      if (inFlight >= limit) sample.dropped += 1;
-      else {
+      if (inFlight >= limit) {
+        sample.dropped += 1;
+        const offsets = { scheduled: tenth(offsetMs), observed: tenth(offsetMs + admissionLagMs) };
+        if (!sample.dropOffsetsMs) sample.dropOffsetsMs = { first: offsets, last: offsets };
+        else sample.dropOffsetsMs.last = offsets;
+      } else {
         sample.admitted += 1;
         if (yielded) sample.admittedAfterYield += 1;
       }
@@ -39,7 +44,7 @@ export function capacityAdmission(limit = pendingLoadLimit, plannedWindows) {
     summary() {
       const byScheduledMinute = [...windows.values()].map(sample => ({ ...sample,
         ...(plannedWindows ? { unreached: sample.planned - sample.scheduled } : {}),
-        maxAdmissionLagMs: Math.round(sample.maxAdmissionLagMs * 10) / 10 }));
+        maxAdmissionLagMs: tenth(sample.maxAdmissionLagMs) }));
       assert.ok(byScheduledMinute.every(row => row.scheduled === row.admitted + row.dropped && row.admitted === row.finished),
         'Every scheduled event must be accounted for and every admitted event must finish');
       const sum = field => byScheduledMinute.reduce((total, row) => total + row[field], 0);
