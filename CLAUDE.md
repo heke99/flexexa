@@ -30,6 +30,6 @@ Läs byggordningen och masterplanen innan du väljer releasebas. Använd driftjo
 - Commerce, Energy, mobil och databas. [Arbetsgren](https://github.com/heke99/charging-subscription/tree/codex/flexexa-revised-plan) · [Senaste verifierade arbetsrevision](https://github.com/heke99/charging-subscription/commit/d16c303a5f7d97c12c99be05d40140681fb150d6)
 - [Agentregler och arkitektur](AGENTS.md) · [Projektbeslut](docs/DECISIONS.md) · [Originalplan V1](FLEXEXA_MASTER_BUILD_PROMPT_V1.md)
 
-Arbetsgrenarna samlar även lokala kandidater. Driftjournalens revisioner anger vad som har publicerats. Historiska körloggar som länkar till tidigare arbetsmiljöer är referenser till den körningen. De spårade bevisen finns under `docs/progress/evidence/`.
+Arbetsgrenarna samlar även lokala kandidater. Driftjournalens revisioner anger vad som har publicerats. Historiska körloggar som länkar till tidigare arbetsmiljöer är referenser till den körningen. De spårade bevisen finns under `docs/progress/evidence/`. Den [senaste V1-avstämningen](docs/progress/masterplan-coverage-handoff-2026-12-01.json) använder arbetsgrenens verifierare. Kör `node scripts/quality/masterplan-report.mjs --check` på Flexexas arbetsgren för den avstämningen.
 
 Den här dokumentationscommitten på `main` har en exakt avgränsad Vercel-spärr mot att återbygga den äldre produktionsbasen. Ta bort den när nästa verifierade produktionsbas förs till `main`. Läs tillbaka liveversionen efter varje relevant publicering.
