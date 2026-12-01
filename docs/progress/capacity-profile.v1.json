@@ -34,6 +34,14 @@
     "peak": {"telemetryEventsPerSecond": 600, "apiRequestsPerSecond": 300, "durationSeconds": 600},
     "reconnect": {"additionalEvents": 12000, "durationSeconds": 60},
     "enduranceSeconds": 86400,
+    "enduranceStorageCalibration": {
+      "revision": "bc67c7fe542557a2bd191d410628a78cc79109f8",
+      "reportSha256": "f21589e300486b543fb610646c57d7eeeca6f9a2066fe26aaf4ef281a62a39b7",
+      "observations": 17081018,
+      "telemetryRelationBytes": 6952026112,
+      "startingFreeMiB": 8257,
+      "minimumFreeMiB": 511
+    },
     "requiredDuringMixedLoad": ["operator_webhooks", "billing_jobs", "report_exports"],
     "faults": ["provider_quota", "latency", "duplicate_events", "out_of_order_events", "delayed_events", "provider_outage", "worker_restart"]
   },

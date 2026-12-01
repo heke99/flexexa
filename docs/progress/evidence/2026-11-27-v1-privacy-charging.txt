@@ -1,0 +1,52 @@
+810485d954e5f4bd6947a37f151dc6aae057f0f1
+v24.19.0
+Run scope: 1 isolated loopback PostgreSQL 18.6 charging_test databases, simulated provider and companies.
+✔ native personal export and privacy requests are limited to the recently verified personal owner (377.846508ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 598.373521
+Run scope: 1 isolated loopback PostgreSQL 18.6 charging_test databases, simulated provider and companies.
+✔ worker review exports only request references and traverses equal timestamps without skipping (173.923273ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 260.731916
+Run scope: 1 isolated loopback PostgreSQL 18.6 charging_test databases, simulated provider and companies.
+✔ owner and billing can read sealed company period summaries and identical bounded CDR pages (269.14049ms)
+✔ cross-account, private-account and driver access is denied and the database rejects spoofed role context (33.395072ms)
+✔ URL parsing is strict and company financial routes are read-only (26.621369ms)
+✔ commerce readiness detects missing vehicle finance projection grants (26.078252ms)
+✔ company vehicle totals preserve exact frozen costs and enforce review and account boundaries (77.479925ms)
+✔ a close with incomplete grouped totals cannot be sealed or read (4.641106ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 565.297491
+✔ CSV exports exact integers and continues above a single file cap (8.311492ms)
+✔ an empty sealed period exports a header after checking current API access (0.510844ms)
+✔ invalid totals, repeated cursors and worksheet expressions never produce a file (1.71222ms)
+✔ a response arriving after switching view cannot create an export (0.190235ms)
+✔ account export suppresses the download after an account switch and blocks duplicate requests (0.887045ms)
+✔ privacy intake retries with the same key and displays only a valid receipt on the current account (3.944906ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 66.151239
+810485d954e5f4bd6947a37f151dc6aae057f0f1

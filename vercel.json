@@ -8,5 +8,6 @@
       "path": "/api/internal/application-emails",
       "schedule": "*/10 * * * *"
     }
-  ]
+  ],
+  "ignoreCommand": "test \"$(git rev-parse HEAD:CLAUDE.md)\" = eafdf25d90f4c3fee01fc519935e3d48e95f03e8 && test \"$(git rev-parse HEAD:src)\" = 5a6bc0c70052117e433c89ee4ec14e7a7508cf2b && git diff --quiet HEAD^ HEAD -- . ':!docs' ':!CLAUDE.md' ':!vercel.json'"
 }

@@ -117,7 +117,16 @@ Långfasen använder histogram med fast minnesåtgång för ungefärliga p95/p99
 
 När testtoken förnyas behålls sessions-ID, OAuth-klient och ursprunglig inloggningstid. Identitetsstubben behåller högst två testtoken per session så att ett pågående anrop kan slutföras under förnyelsen. Medgivandet gäller hela den valda fasen med marginal. Använd `--fixture-token-seconds 5` för att prova flera förnyelser under ett kort prov. Standardvärdet är en timme. Autentiseringsflödet använder den ordinarie API-verifieraren med en lokal syntetisk identitetsrespons.
 
-En dag vid 230 observationer/s schemalägger 19 872 000 observationer plus förkontroller. Ange `--scratch-dir` till en lokal testdisk som rymmer telemetritabell och index, WAL och tillfälligt utrymme för avstämningen. Provet kontrollerar ledigt utrymme före schemaläggning och sedan var femtonde sekund. Under 512 MiB ledigt stoppar schemaläggningen och pågående anrop får gå klart. Provet rapporterar minsta observerade lediga utrymme och telemetrirelationens storlek inklusive index. Ett avbrutet schema ger exitkod 2 efter avstämning.
+En dag vid 230 observationer/s schemalägger 19 872 000 observationer plus förkontroller. Ange `--scratch-dir` till en lokal testdisk som rymmer telemetritabell och index, WAL, övriga relationer, temporärt avstämningsutrymme och eventuell bygglast. Provet kontrollerar disken före schemaläggning och därefter var femtonde sekund. Det stoppar ny schemaläggning vid 512 MiB plus det största observerade utrymmesfallet mellan två avläsningar. Redan pågående anrop får gå klart. Ett avbrutet schema ger exitkod 2 efter avstämning. Ett nytt, större utrymmesfall mellan avläsningar kan fortfarande passera stoppreserven.
+
+F-01 använder ett slutfört eller utrymmesstoppat uthållighetsprov med `telemetryRelationBytes` och avstämd historik. Långprovet på `bc67c7f` kalibrerar den lägsta räknade storleken per observation. Förkontrollen lägger till den större av uppmätt övrig förbrukning och budgeten för WAL och andra relationer. Reserven för temporära avstämningsfiler och eventuell parallell bygglast adderas separat. Körningen rapporterar databasens filstorlek, WAL-storlek vid slutavläsning och databasens kumulativa temporära skrivningar. De två sistnämnda måtten är en punktmätning respektive en ackumulerad mängd.
+
+```sh
+node scripts/quality/capacity-storage.mjs \
+  --sample /path/to/endurance.jsonl --budget /path/to/storage-budget.json --scratch-dir /path/to/scratch
+```
+
+Budgetfilen anger `walMiB`, `temporaryMiB`, `otherRelationsMiB` och `parallelBuildMiB` i MiB. Ange noll för `parallelBuildMiB` när byggjobb använder annan volym. För äldre prover anger `sampleStartingFreeMiB` det lediga utrymmet verifierat i det provets förkontroll. Exitkod 2 betyder att prognosen och stoppreserven behöver större volym. Även den nya prognosen ska kontrolleras mot observerad WAL- och temporär användning för den valda miljön. Fullt dygn kräver samma budget och mätunderlag i lastverktyget, som gör egen förkontroll före start av PostgreSQL.
 
 Åttasekundersprovet på laddrevision `119a50fb7f8fcded7752b5216bf62a4abede57bb` gav 800 av 800 väntade HTTP-utfall och 1 840 av 1 840 beständiga observationer. Alla 1 843 historikrader stämdes av, varav 463 med mätarepok. Provet gjorde 172 tokenförnyelser med 140 skapade syntetiska sessioner, 130 använda och lagrade sessionsposter samt 230 kvarhållna token. Telemetritabellen med index upptog 712 704 byte vid slutet av körningen. Tre enhetstester verifierade förnyelse, latensräkning och avbruten schemaläggning vid otillgänglig testdisk. Hela dygnsprovet återstår.
 
@@ -129,6 +138,12 @@ Tvåminutersprovet på `1bfc939` körde 12 000 fordon fördelade på tolv föret
 
 Provet följer autentiserad mottagning, aktiv köstatus i PostgreSQL, den ordinarie arbetaren med Pythonlösaren och resultatläsning via HTTP. När samma företag får en ny version kontrolleras att det äldre jobbets resultat har spärrats. Varje ny plan stäms av mot tillgängliga kvartar, fordonens effekt- och tidsgränser, platsens totala effektgräns och exakta energimål. Jobben är rådgivande. De genererar inga fysiska laddkommandon.
 
+Lägg till `--endurance-plan-lost-ack` tillsammans med planintervallet för att öva förlorad kvittens efter det första planjobbets commit. En disponibel subprocess med separat begränsad workerinloggning hämtar jobbet, stannar efter att leasen blivit synlig i PostgreSQL och kör sedan den ordinarie lösaren. Provet väntar in det beständiga resultatet, avslutar subprocessen med SIGKILL utan slutkvittens och startar en ny worker. Den nya arbetaren ska finna kön tom. Samma jobb, resultat, leasenyckel och ett försök stäms av mot PostgreSQL och den ordinarie HTTP-vägen. En extra lokal databasanslutning används för den disponibla arbetaren. Ruttgränser, planintervall, lagringsvakt och telemetrirater ligger kvar. Provet täcker omstart efter commit.
+
+`--endurance-plan-lease-takeover` prövar även avbrott före commit i den blandade lasten. När båda flaggorna är på provas avbrott före commit på det andra planjobbet. Provet dödar den första arbetaren efter synlig lease och före lösaren, och kontrollerar att en ny worker väntar så länge leasen gäller. Testet flyttar sedan just den disponibla jobb-leasen bakåt i tiden. En separat worker tar över med ny leasenyckel, sparar resultatet vid exakt försök två och lämnar kön tom. Samma tidsfrister, jobbserie och HTTP-resultat kontrolleras. JSONL redovisar syntetisk utgång och återhämtning i `endurance.planWorkload.leaseTakeover`.
+
+Ett åttasekundersprov med laddrevision `67f2be2` och 12 000 koncentrerade fordon stämde av 1 000 HTTP-anrop, 2 610 telemetriobservationer och alla tre planjobb. 400 observationer kom från återanslutningsvågen. Jobbet med förlorad kvittens låg kvar med ett försök. Det andra jobbet hade exakt två försök efter övertagandet. De tre planerna stämde av 412 200 Wh och inga anrop eller observationer tappades. 22 riktade prov passerade.
+
 ```sh
 node scripts/quality/capacity-http.mjs \
   --charging /workspace/charging-subscription \
@@ -139,6 +154,10 @@ node scripts/quality/capacity-http.mjs \
 ```
 
 JSONL redovisar mottagning, arbetstid, missade intervall, ersatta jobb och avstämd energi i `endurance.planWorkload`. De extra anropen för planjobben ligger utanför den fasta läsblandningens anropstal. Ofullständiga planintervall ger separat utfall och exitkod 2.
+
+`--endurance-report-interval-seconds` kör företagssidans ordinarie CSV-byggare mot autentiserade HTTP-anrop på samma klocka som läsningar, telemetri och planjobb. Ett företag har 109 frysta poster med rättad historik och en negativ kostnadspost. Varje rapport hämtar minst två sidors underlag och kontrolleras rad för rad mot källan som frystes före den sena rättningen. Samma företags förare och ett annat företags fakturaroll ska båda få 403. `endurance.reportWorkload` redovisar planerade, påbörjade, accepterade och slutförda rapporter, sidantal, avstämda Wh och öre samt nekad åtkomst. Rapporterna körs utöver den fasta HTTP-blandningen. En missad eller felaktig rapport ger exitkod 2.
+
+Ett åttasekunders PostgreSQL-prov på laddrevision `7d5b7a1` med 12 000 koncentrerade fordon stämde av tre rapporter över sex HTTP-sidor, totalt 327 rapporterade rader, 1 093 710 Wh och 56 421 öre exklusive moms. Båda nekade läsningar gav 403. Samma körning slutförde 1 000 HTTP-anrop i den ordinarie blandningen, 2 610 observationer och tre planjobb. Ett tidigare försök slutförde alla rapporter men gav exitkod 2 efter att tre telemetriobservationer inte nådde köbeslut före schemats slut. 23 riktade prov passerade.
 
 På `ec697bf` kördes 120 sekunder med ett planjobb var åttonde sekund, förseglad roamingekonomi, mätarobservationer och testtoken med 15 sekunders giltighet. Alla 15 planjobb slutfördes i tid. De täckte tolv företag, tre ersatta planer, 360 fordonsplaner och 2 061 000 avstämda Wh. P95 var 32,1 ms för mottagning och 146,8 ms för arbetaren. Samtliga 12 000 läsanrop gav förväntad status och nyttolast. Högsta p95 bland de lyckade läsvägarna var 84,4 ms. Alla 27 600 observationer sparades med 29,9 ms i p95, och samtliga 12 000 aktuella telemetrirader stämde mot facit. Provet använde lokal PostgreSQL 18.6, 44 migrationsfiler och syntetisk identitet. Planjobben behandlade 24 fordon åt gången. Planering av hela flottan samtidigt med produktionslik trafik under 24 timmar återstår.
 
@@ -186,7 +205,7 @@ node scripts/quality/capacity-http.mjs \
 
 Provet matar syntetiska avläsningar genom den befintliga adaptervalideringen och den riktiga statusuppdateringen i PostgreSQL. Det kör 230 schemalagda avläsningar/s tillsammans med listning, planjobb och återkallelse, följt av 600/s tillsammans med sidvis fordonsläsning. Återanslutningsvågen omfattar ytterligare 12 000 avläsningar under en minut ovanpå 230/s. Den avgränsade toppens längd styrs av `--seconds`. Återanslutningsvågen har en fast minut enligt [lastprofilen](capacity-profile.v1.json).
 
-Välj `--scenario concentrated` för alla 12 000 fordon i ett företag eller `--scenario distributed` för 12 företag. Välj `--phase normal`, `--phase peak` eller `--phase reconnect` för en enskild fas. Med `--peak-seconds 600` kör toppfasen de föreskrivna tio minuterna med den paginerade fordonslistan och syntetiska telemetriobservationer. Kör belastningsprovet utan annan pågående lokal CPU-belastning. HTTP-server, databas och lastgenerator delar resurser i den lokala miljön.
+Välj `--scenario concentrated` för alla 12 000 fordon i ett företag eller `--scenario distributed` för 12 företag. Välj `--phase normal`, `--phase peak` eller `--phase reconnect` för en enskild fas. Med `--peak-seconds 600` kör toppfasen de föreskrivna tio minuterna med den paginerade fordonslistan och syntetiska telemetriobservationer. Toppfasen använder samma utrymmesgräns som uthållighetsprovet och redovisar utfallet i `peak.storage`. Kör belastningsprovet utan annan pågående lokal CPU-belastning. HTTP-server, databas och lastgenerator delar resurser i den lokala miljön.
 
 ```sh
 node scripts/quality/capacity-http.mjs \
@@ -260,3 +279,270 @@ För R51 jämförs normal- och topplast separat per rutt. Räkna oväntade fel o
 Den lokala kontrollen verifierar syntetisk testdatagenerering, profilens mål och HTTP-provet ovan. Sex regressionstester passerade med Node 24.19.0. Strömmande generering verifierade 8 760 000 sessionsrader för vardera full fördelning och 730 000 för snabbscenariot. Körbevis för komplett driftlik last, återhämtning, avtalade kvoter och fysisk styrning är öppna. Ansvar för uppföljningen och den integrerade revisionen följer [projektstatus](../PROJECT_STATE.md).
 
 Skill-routing i denna leverans. Repots `verification` och `observability` styr bevis och mätpunkter. Supabase- och PostgreSQL-färdigheterna tillämpas på autentiseringsadaptern, migreringsreplay och radbehörigheter i det lokala HTTP-provet. Webbläsar-, infrastruktur- och driftsättningsfärdigheterna tillämpas i motsvarande klient- och miljöprov.
+
+## Omprov av den koncentrerade fördelningen den 23 november
+
+Ett 60-sekundersprov på laddrevision `5fa53ec` med 51 migreringar hittade ett tidsfel i lastverktyget. En timer kunde släppa en observation före dess beräknade väggklockstid och då avvisade den ordinarie adaptern mätningen som framtida. Första körningen avvisade 2 828 av 13 800 observationer, samtidigt som processen avslutades med status 0. Testverktyget begränsar nu avläsningstiden till faktisk tid vid utskick och returnerar felkod när någon observation saknar beständig lagring.
+
+Omprovet med ett företag och 12 000 fordon gav 6 000 av 6 000 väntade HTTP-svar, alla 13 800 observationer beständigt sparade och alla sex rådgivande planjobb avstämda. Högsta p95 bland lyckade läsvägar var 49,6 ms. Telemetri-p95 var 2,4 ms. Testet kördes lokalt med syntetisk identitet, PostgreSQL 18.6, förseglad roamingekonomi och normalrater på 100 läsanrop respektive 230 observationer per sekund. Den produktionslika dygnskörningen återstår.
+
+### Omprov av periodstängning den 23 november
+
+Det isolerade PostgreSQL-provet på aktuell laddkandidat stängde och exporterade 124 000 syntetiska CDR för 2 000 fordon. Exporten omfattade 620 sidor. Det förseglade underlaget matchade det oberoende facit på 845 981 816 Wh och 213 490 180 öre. En sen post på 3 900 Wh och 75 öre stämdes av separat. Periodstängning med samtidig import tog 2 926 ms och exporten 1 567 ms. Omprovet med 12 000 fordon avbröts när den lokala testdisken blev full. Den disponibla databasen städades. Tidigare fullskalebevis med 744 000 poster avser tidigare revision.
+
+Senare samma dag passerade omprovet på laddrevision `45f8597` med 12 000 fordon och 744 000 syntetiska CDR. Alla 3 720 exportsidor stämdes av mot ett oberoende facit på 5 077 304 000 Wh och 1 281 416 000 öre. Samtidig import stämdes av separat med 3 900 Wh och 75 öre. Stängningen tog 20 766 ms med samtidig import och exporten 13 242 ms i disponibel lokal PostgreSQL 17. Ordinarie klienttrafik, verklig operatörsdata och fakturaleverans ingick inte.
+
+
+### Ny topplast med fordonssummering och telemetri
+
+På laddrevision `2166d13` kördes toppraten 300 HTTP-anrop och 600 simulatorobservationer per sekund med 12 000 fordon, förseglade roamingkostnader och mätarobservationer. Testverktyget `9a44acb` startade PostgreSQL 18.6 lokalt. Den koncentrerade fördelningen kördes i 600 sekunder med en gemensam pool på tio anslutningar. Av 180 000 schemalagda HTTP-anrop gav 178 953 väntade svar. Av 360 000 observationer lagrades 357 579. Lastgeneratorns tak på 400 pågående operationer gav 1 047 uteblivna HTTP-anrop och 2 421 uteblivna observationer. De anrop som skickades gav väntade statusar och nyttolaster. Samtliga 12 000 aktuella telemetrirader matchade facit för de observationer som lagrades.
+
+Högsta läs-p95 var 1 098,5 ms för partnerrutten. Första fordonssidan gav 747,4 ms och fordonssummeringen gav 811,6 ms mot den föreslagna gränsen på 500 ms. Telemetri-p95 var 368,5 ms för beständigt skrivna observationer. Provet avslutades med kod 2 på grund av utebliven telemetri. Utrymmesvakten löste inte ut och minsta uppmätta lediga utrymme var 3 565 MiB. Kögränsen visar var lastgeneratorn slutade skicka trafik. Provet mätte inte väntetid i databaspoolen eller orsaken till att kön växte.
+
+Två separata minutprov använde samma revisionspar, trafikmix och totalbudget med sex anslutningar för API och fyra för telemetri.
+
+| Fördelning | HTTP med väntat utfall | Beständiga observationer | Högsta läs-p95 | Telemetri-p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Ett företag | 17 203 av 18 000 | 36 000 av 36 000 | 2 685 ms | 47,5 ms |
+| Tolv företag | 18 000 av 18 000 | 36 000 av 36 000 | 251,4 ms | 44,1 ms |
+
+I minutprovet med ett företag nådde 797 anrop lastgeneratorns kötak. De anrop som skickades gav väntade svar, men flera läsvägar låg över gränsen. Verktyget gav först kod 0 eftersom telemetrin och schemaläggningen slutfördes. Det returnerar nu kod 2 även när läsgränsen eller en nekandekontroll fallerar. Ett separat instrumenterat åttasekundersprov med delade pooler bekräftade kod 2 vid 531,3 ms p95 för partnerrutten. Där var API-poolens väntan 153,3 ms p95 och partnerns fordonsfråga 1,4 ms p95 inklusive databasrundtur. Telemetripoolens väntan var 90,9 ms p95. Det visar väntan före SQL i det korta provet. De längre proven saknade den instrumenteringen.
+
+P95 i tabellen räknas från schemalagd avsändning i den lokala lastgeneratorn, inklusive lokal kö och loopback. Driftens API-ingång, nätverk, ordinarie autentisering, samtidiga ekonomijobb och fysiska leverantörer ingick inte. Flottan fördelad över tolv företag klarade den provade minuten. Båda fördelningarna behöver full topptid med samma konfiguration för en jämförbar bedömning.
+
+Vid nästa lokala förkontroll nådde arbetsytan 8 185 MiB ledigt efter städning av äldre återskapbara byggcachefiler. Telemetritabell och stoppreserv uppskattas till sammanlagt 6 933 MiB. Det lämnar 1 252 MiB för WAL, temporära filer och andra relationer. Dygnsprovet behöver bedöma och mäta de delarna separat.
+
+### Färre databasrundor i den koncentrerade topplasten
+
+Laddkandidaten `a7d5047` samlar inställningen av verifierade identitetsuppgifter i ett SQL-anrop. PostgreSQL sätter även principal- och kontokontexten när den läser respektive rad genom ordinarie radbehörighet. För en redan registrerad identitet sparar det fyra SQL-anrop utan konto och sex med konto. Sessionskontroll, identitetslås och behörighetsläsning sker fortfarande vid varje relevant aktörstransaktion. Anropsbegränsningen har en egen transaktion. De inledande `SET LOCAL`-satserna låter rapportläsningar välja isoleringsnivå före första frågan. 22 prov med nativ PostgreSQL, nio prov för periodstängning och operatörsekonomi, sex prov för företagsrapporter samt 125 adapter-, HTTP- och databastester passerade på kandidaten.
+
+De lokala topplastproven använde testverktyget `57426bc`, 12 000 fordon i samma företag, PostgreSQL 18.6, 54 migrationer och en gemensam pool på tio anslutningar. I alla körningar erbjöds 300 blandade HTTP-anrop och 600 simulatorobservationer per sekund. Trafikmixen omfattade verifierade fordonssummor från redan förseglade kostnader.
+
+| Laddrevision | Provtid | HTTP med väntat utfall | Beständiga observationer | Högsta läs-p95 | Telemetri-p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `6ab2e7c`, före ändringen | 60 s | 17 883 av 18 000 | 35 667 av 36 000 | 1 895,5 ms | 626,6 ms |
+| `6ab2e7c`, omprov | 60 s | 16 623 av 18 000 | 32 951 av 36 000 | 3 210,1 ms | 1 016,9 ms |
+| `a7d5047`, kandidat | 600 s | 179 907 av 180 000 | 359 614 av 360 000 | 62,6 ms | 6,8 ms |
+
+På kandidaten låg alla läs-p95 under 500 ms, med 16,4 ms för första fordonslistan, 30,2 ms för partnerrutten och 33,6 ms för fordonssummeringen. Lastgeneratorn nådde sitt tak på 400 pågående operationer och skickade aldrig 93 av de schemalagda HTTP-anropen och 386 telemetriobservationerna. De anrop som skickades gav väntade statusar och nyttolaster. Inga telemetriskrivningar rapporterade fel och alla 12 000 aktuella fordonsrader stämdes av mot de faktiskt lagrade observationerna. Provet avslutades med kod 2 och dygnsprovet startades inte. Kötaket visar var anrop föll bort. Olika provtider och delade lokala resurser begränsar jämförbarheten. Orsaken till de tillfälliga kötopparna återstår att mäta.
+
+Vid 9 minuter och 30 sekunder tog PostgreSQL:s datakatalog 512 MiB, varav 353 MiB var `pg_wal` och 158 MiB var `base`. Minsta uppmätta lediga utrymme var 7 757 MiB. Det ger en lokal punktmätning av WAL under topplast. Planeringen av dygnsprovet behöver även utrymme för WAL-variation och temporära avstämningsfiler.
+
+```sh
+node scripts/quality/capacity-http.mjs \
+  --charging /path/to/charging-subscription --python /path/to/fleet-venv/bin/python \
+  --scratch-dir /path/to/scratch --scenario concentrated --phase peak --peak-seconds 600 \
+  --telemetry --metered-observations --mixed-routes --roaming-cost-routes
+```
+
+På den integrerade laddrevisionen `bc67c7f` kördes ett 20-sekunders omprov med samma koncentrerade topp och 12 000 fordon. Det gav 6 000 väntade läsutfall, 12 000 sparade observationer och noll tapp. Lastverktyget redovisar nu kötakstapp per schemalagd minut separat för läsningar och telemetri. Kortprovet verifierade rapportformatet och det integrerade flödet. Det ersätter inte den underkända tiominuterskörningen.
+
+Den efterföljande tiominuterstoppen på `bc67c7f` med testverktyget `f1b9152` använde `--split-pools`, med sex anslutningar för API:t och fyra för telemetrin. Lokal PostgreSQL 18.6 körde 54 migrationer. Alla 180 000 HTTP-anrop gav väntat utfall och alla 360 000 simulatorobservationer sparades. Inget tapp registrerades under någon av de tio minuterna. Lastgeneratorn hade som mest 307 HTTP-anrop och 160 observationer pågående, under respektive tak på 400. Alla 12 000 aktuella fordonsrader stämdes av, inklusive 3 000 mätarfordon.
+
+Högsta läs-p95 var 81,7 ms för fordonssökningen. Första fordonslistan gav 36,8 ms, partnerrutten 54,0 ms och den förseglade fordonssummeringen 52,9 ms. Telemetri-p95 var 6,0 ms. Vid 9 minuter och 39 sekunder tog PostgreSQL:s datakatalog 513 MiB, varav 353 MiB var WAL och 160 MiB var `base`. Minsta lediga utrymme var 7 594 MiB. Provet gav exitkod 0. Det tidigare provet med gemensam pool redovisas ovan och gäller en annan revisionskombination. Poolindelningens enskilda effekt återstår att mäta i jämförbara upprepade prov.
+
+### Det avbrutna lokala dygnsprovet och ny förkontroll
+
+Det tidigare dygnsprovet på `bc67c7f` startade den 23 november 2026 kl. 15:07:46 UTC och stoppade efter 20 h 38 min med 511 MiB ledigt. Schemat nådde 7 426 560 HTTP-anrop och 17 081 088 telemetriobservationer. 76 schemalagda HTTP-anrop och 73 schemalagda observationer nådde lastgeneratorns kötak. 1 238 av 1 440 planjobb slutfördes. Avstämningen verifierade 17 081 018 historikrader inklusive förkontroller och mätte 6 952 026 112 byte för telemetritabellen med index. Den tillfälliga databasen togs bort.
+
+Det mätunderlaget ger en dygnsprognos på 7 714 MiB för telemetritabell och index, jämfört med den tidigare uppskattningen på 6 421 MiB från tiominutersprovet. Avläsningarna från före och under dygnsprovet visar minst 1 117 MiB annan förbrukning. Med 512 MiB i stoppreserv och provbudgeten på 128 MiB för temporär avstämning kräver förkontrollen minst 9 471 MiB vid en disponibel volym utan parallell bygglast. Det tidigare lediga utrymmet på 8 257 MiB underkänns nu. En angiven byggreserv adderas även när den tidigare förbrukningen var större än budgeten för WAL och andra relationer.
+
+```sh
+node scripts/quality/capacity-http.mjs \
+  --charging /path/to/charging-subscription --python /path/to/fleet-venv/bin/python \
+  --scratch-dir /path/to/scratch --scenario concentrated --phase endurance --endurance-seconds 86400 \
+  --storage-sample /path/to/endurance.jsonl --storage-budget /path/to/storage-budget.json \
+  --endurance-plan-interval-seconds 60 --endurance-report-interval-seconds 60 --fixture-token-seconds 15 \
+  --endurance-operator-cdr-interval-seconds 60 \
+  --endurance-billing-interval-seconds 60 \
+  --endurance-plan-lost-ack --endurance-plan-lease-takeover \
+  --telemetry --metered-observations --mixed-routes --roaming-cost-routes --split-pools
+```
+
+#### Normal- och topplast inom samma dygn
+
+Dygnsprofilen ersätter normal trafik med 600 sekunders topplast från sekund 43 200. Normaltrafikens 100 HTTP-anrop och 230 telemetriobservationer per sekund växlar till 300 respektive 600 och tillbaka på samma klocka. Det ger 8 760 000 schemalagda HTTP-anrop och 20 094 000 schemalagda telemetriobservationer inom 86 400 sekunder. Planjobb, HTTP och telemetri använder gemensam starttid. Lastverktyget låter tidigare antagna operationer slutföras efter det schemalagda slutet. Händelser som ännu inte nått köbeslut vid slutet räknas som `unreached`.
+
+`endurance.segments` redovisar de tre tidsfönstren och deras rater. `admissionByScheduledMinute` anger absolut minut och lastfas medan `admissionByPhase` summerar planerat, schemalagt, köat, avslutat, tappat och ej nått köbeslut. `droppedByScheduledMinute` summerar hela minuten även när den innehåller båda faserna. HTTP-läsgränsen gäller både samlad trafik och respektive fas i `routeSamplesByPhase`. För ett kort uthållighetsprov kan `--endurance-peak-start-seconds` och `--endurance-peak-seconds` anges tillsammans. Tidigare korta normalprov kan fortsätta köras utan dem.
+
+Dygnsfasen lägger 12 000 återanslutningsobservationer ovanpå normal telemetri under de 60 sekunderna efter toppen. HTTP fortsätter med normal takt, och telemetrin använder samma klocka för ordinarie trafik och återanslutning. Markören `endurance.reconnect` anger start, längd och planerat antal. `admissionByPhase.reconnect` och `committedBySource.reconnect_observation` redovisar återanslutningen separat. Ett kort prov kan välja `--endurance-reconnect-seconds` för en kortare period med samma tillskott på 200 observationer per sekund.
+
+Tillsammans med de tre telemetriförkontrollerna prognostiserar samma kalibrering 20 106 003 historikrader, 7 805 MiB för telemetritabell och index samt minst 9 562 MiB för testvolymen. Stoppreserven och övriga budgetposter är oförändrade.
+
+`--endurance-operator-cdr-interval-seconds` kör den ordinarie arbetarimporten för syntetiska operatörsposter på samma klocka som HTTP, telemetri, planjobb och rapporter. Varje intervall sparar ett original och en rättning, återspelar den försenade originalleveransen och avvisar konflikter för konto, innehåll och version. Sista läsningen stämmer av radantal, aktuella versioner, historik, Wh och signerade belopp per konto. `endurance.operatorCdrWorkload` innehåller schemaläggning, kvittenser, avvisningar och avstämning. Ett fel eller uteblivet intervall ger exitkod 2. Detta är tjänstens CDR-import från granskat underlag. En verklig operatörs webhookleverans kräver en verifierad operatörsadapter och dess transportkontrakt.
+
+Ett åttasekunders PostgreSQL-prov med laddrevision `665b1d8` och 12 000 fördelade fordon stämde av tre CDR på tre konton, sex sparade versioner, tre idempotenta återspelningar och nio avvisningar. De aktuella versionerna summerade till 15 153 Wh och 666 öre exklusive moms. Samma prov slutförde 1 000 ordinarie HTTP-anrop, 2 610 telemetriobservationer, tre planjobb och tre CSV-rapporter. Alla 24 riktade tester passerade.
+
+`--endurance-billing-interval-seconds` lägger till ordinarie Commerce-webhook och betalningsarbetare på samma klocka. Signerade händelser skickas till `POST /webhooks/stripe` på loopback. En egen databasanslutning med ingressrollen får bara infoga i betalningsinkorgen. Arbetaren uppdaterar den disponibla prenumerationen från `past_due` till `paid` och förlänger perioden först när dess syntetiska fakturaunderlag styrker full betalning. Dubbel leverans ger ingen ny behandling. Felaktig signatur och fel miljöläge avvisas före persistens. Slutrapporten `endurance.billingWorkload` stämmer av schemalagda intervall, mottagna och färdiga händelser samt avvisningar mot PostgreSQL. Händelserna och den injicerade leverantörsläsningen är syntetiska och kontaktar inga externa system. Verklig Stripe-leverans, debitering och kreditkörning kräver separata prov.
+
+Ett åttasekundersprov på laddrevision `d16c303` med PostgreSQL 18.6 och 12 000 fördelade fordon slutförde tre betalningsintervall. Sex unika händelser stämdes av i betalningsinkorgen. Tre upprepningar gav ingen ny behandling och två ogiltiga leveranser saknades i inkorgen. 1 000 ordinarie HTTP-anrop, 2 610 observationer, tre planjobb, tre CDR-intervall och tre rapporter stämdes av på samma klocka. Den första körningen avslöjade att orderlistans testfacit saknade den nya syntetiska ordern. Det uppdaterade facit kräver båda kända order-ID:n i rätt ordning. Omprovet gav exitkod 0 och alla 25 riktade tester passerade.
+
+Ett femsekunders lokalt prov på `5c0a3c0` med 12 000 fördelade fordon körde fyra sekunders normaltrafik och en sekund topp. Två av de normala sekunderna innehöll återanslutning. Samtliga 700 HTTP-anrop och 1 920 observationer stämdes av. Det inkluderade 400 återanslutningsobservationer utan tapp, ej nått köbeslut eller skrivfel. Samtliga 1 923 historikrader stämdes av inklusive förkontroller. 21 riktade prov passerade. Körningen täckte den förkortade återanslutningen med samma tilläggstakt.
+
+Fem sekunders PostgreSQL 18.6-prov med verktyg `5f61b9b`, laddrevision `a5f7427` och 12 000 fordon körde en sekund normalt, två sekunder på topp och två sekunder normalt. Alla 900 HTTP-anrop och 1 890 telemetriobservationer stämdes av, och två planjobb slutfördes. Högsta läs-p95 var 20,3 ms i normalfasen och 135,6 ms vid toppen. Inga operationer tappades eller missade schemat. Arton riktade tester passerade. Den nya förkontrollen avvisade `/tmp` med 6 971 MiB ledigt. [Mätdata](../../../scratch/f01-mixed-endurance-results.0W6Zsp/summary.json)
+
+En körd förkontroll med 7 516 MiB ledigt gav kod 2. Testverktyget rapporterade samma prognos och avbröt före start av PostgreSQL. Två separata fyrasekundersprov med nativ PostgreSQL och 12 000 fordon per fördelning gav vardera 400 väntade HTTP-utfall och 920 sparade observationer. PostgreSQL:s storleksmått lästes tillbaka och båda testdatabaserna städades.
+
+Fullt omprov och produktionslik acceptans för driftsatta klienter, fysisk leverantörstrafik, ekonomijobb och webhookåterspelning återstår.
+
+### F-01 · Mottagning och avslut per lastminut
+
+HTTP-provet med blandade rutter och telemetriprovet redovisar nu schemalagda, köade, avslutade och tappade operationer i `admissionByScheduledMinute`. Posterna räknas till minut enligt ursprunglig tidpunkt i lastprofilen. En avslutad operation har lämnat lastgeneratorns kö. Status, svarsinnehåll och beständig lagring kontrolleras fortsatt separat. Varje schemalagd operation ska antingen ha köats eller tappats, och varje köad operation ska avslutas före slutrapporten.
+
+När anrop ligger efter schemat och kön når 400 pågående operationer får händelseslingan en begränsad möjlighet att behandla redan färdiga operationer. En sammanhängande överbelastning får en sådan väntan. Vid fortsatt full kö räknas nya planerade operationer fortfarande som tapp. JSONL redovisar antal sådana väntningar, operationer som kunde köas efter väntan samt längsta tid från planerad tidpunkt till köbeslut. Testet med en avsiktligt full kö bekräftade både att en färdig operation kan frigöra plats och att fortsatt full kö ger ett redovisat tapp.
+
+På `c544bab` användes PostgreSQL 18.6, 57 migrationer, separata pooler på 6 API- och 4 telemetrianslutningar, syntetiska identiteter och 12 000 fordon. Trafiken erbjöd 300 HTTP-anrop och 600 observationer per sekund.
+
+| Fördelning | Provtid | HTTP med väntat utfall | Beständiga observationer | Högsta läs-p95 | Telemetri-p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ett företag | 10 s | 3 000 av 3 000 | 6 000 av 6 000 | 1 067,2 ms | 74,7 ms |
+| Tolv företag | 10 s | 3 000 av 3 000 | 6 000 av 6 000 | 74,9 ms | 14,8 ms |
+| Ett företag med instrumentering | 8 s | 2 400 av 2 400 | 4 800 av 4 800 | 364,8 ms | 96,8 ms |
+
+Alla tre lokala scheman slutfördes utan tapp eller paus vid kötaket. Det första koncentrerade provet gav kod 2 eftersom lästidsgränsen överskreds trots att alla anrop gav väntade svar. Längsta tid till HTTP-köbeslut var 62,4 ms och antalet pågående HTTP-anrop nådde 237. I det instrumenterade provet tog anskaffning av en API-anslutning 102,0 ms p95. Partnerruttens väntan på anslutning tog 101,0 ms p95 medan dess fordonsfråga tog 1,22 ms p95. Det visar väntan före databasfrågan i just det provet. De olika provtiderna och den delade lokala miljön begränsar jämförelsen. Samtliga tillfälliga databaser togs bort. Nytt tiominutersprov med jämförbara villkor och full dygnslast återstår.
+
+### F-01 · Två lokala poolindelningar med tio anslutningar
+
+`--split-pools` använder fortsatt sex API- och fyra telemetrianslutningar som standard. `--api-pool-connections` fördelar den lokala budgeten på tio anslutningar mellan poolerna. Flaggan gäller lastverktyget. Båda poolerna måste få minst en anslutning.
+
+Fyra separata PostgreSQL 18.6-kluster på laddrevision `c544bab` körde samma instrumenterade 15-sekunderstopp med 12 000 fordon hos ett företag. Ordningen 6+4, 7+3, 7+3, 6+4 gav två prov per konfiguration. Varje prov gav 4 500 av 4 500 väntade HTTP-utfall och 9 000 av 9 000 beständiga observationer. Tapp, felaktiga telemetrirader och kvarvarande testdatabaser var noll.
+
+| Körning | API + telemetri | Högsta HTTP-p95 | Väntan på API-pool p95 | Väntan på telemetripool p95 | Telemetri-p95 | Läsgräns |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| A1 | 6 + 4 | 89,7 ms | 10,48 ms | 0,02 ms | 5,0 ms | Godkänd |
+| B1 | 7 + 3 | 644,6 ms | 204,29 ms | 173,16 ms | 186,5 ms | Underkänd |
+| B2 | 7 + 3 | 84,0 ms | 9,77 ms | 3,11 ms | 8,6 ms | Godkänd |
+| A2 | 6 + 4 | 55,0 ms | 1,59 ms | 0,01 ms | 4,1 ms | Godkänd |
+
+I B1 svarade partnerrutten med 644,6 ms p95. Väntan på anslutning inom partnerrutten hade 211,63 ms p95 och fordonsfrågan 1,58 ms p95. Variationen mellan B1 och B2 begränsar slutsatsen om orsak. Resultaten ger stöd för att behålla 6+4 i lastverktyget före längre jämförbara prov.
+
+Fordonssökningens SQL-rundturer låg på 46,09–60,24 ms p95 i samtliga prov. De 465 sökfrågorna per prov tog sammanlagt 16,18–19,29 sekunder i överlappande frågetid. Sökningen utvärderar `upper(regexp_replace(plate, …))` och fordonsreferensen under kontofiltret. Ett avgränsat nästa prov kan jämföra en lagrad version av samma registreringsnormalisering med dagens uttryck, med bevarad referenssökning, tenantgräns och sidmarkör.
+
+### F-01 · Sekunddiagnostik vid koncentrerad HTTP-topp
+
+`--profile-timeline` kompletterar `--profile-http` för blandad topp med separata pooler. Varje tidsfönster redovisar väntande anslutningar vid provögonblicket, väntetider och innehavstid för poolerna, HTTP-ankomster och avslut per rutt, fördröjning från schema, Node-processens CPU, händelseslinga och GC. När `cpu.stat` finns visas förändringar i Linux-cgroupens CPU-räknare. En separat lokal PostgreSQL-anslutning läser grupperade väntklasser i `pg_stat_activity` ungefär en gång per sekund. Den visar ett ögonblicksurval och kör utanför lastens 6+4 anslutningar. Inga SQL-parametrar eller användaruppgifter ingår i rapporten. HTTP-rader omfattar samtliga avslut, även förväntade nekanden. Tidsvärden knyts till tidsfönstret där operationen slutfördes.
+
+```bash
+node scripts/quality/capacity-http.mjs \
+  --charging /path/to/charging-subscription --python /path/to/python --scratch-dir /path/to/scratch \
+  --scenario concentrated --phase peak --peak-seconds 60 --telemetry --metered-observations \
+  --mixed-routes --roaming-cost-routes --split-pools --profile-http --profile-timeline
+```
+
+Laddrevision `a8705fd` och testverktygets bas `e6ed5f8` kördes med PostgreSQL 18.6, 58 migreringar och 12 000 fordon hos ett företag. Lasten erbjöd 300 HTTP-anrop och 600 simulatorobservationer per sekund. Begäran, resultat och beständig lagring stämde utan tapp i båda försöken.
+
+| Prov | Väntade HTTP-utfall | Beständiga observationer | Högsta HTTP-p95 | API-pool p95 | Telemetri-p95 | Exitkod |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 s | 900 av 900 | 1 800 av 1 800 | 591,6 ms partner | 214,73 ms | 68,9 ms | 2 |
+| 60 s | 18 000 av 18 000 | 36 000 av 36 000 | 30,6 ms fordonssökning | 0,02 ms | 3,9 ms | 0 |
+
+I det korta provets första sekund väntade 105 API-checkouter vid provögonblicket. Samma sekund tog rate-limit-frågan 2,3 ms p95 och API-poolen 253,0 ms p95. Vid sekund tre visade PostgreSQL fyra av sex API-anslutningar väntande på rådgivande lås. Minutprovet hade som mest 44 väntande API-checkouter vid ett sekundprov. Före sista avslutet var högsta API-p95 per tidsfönster 85,7 ms och högsta partner-p95 per tidsfönster 261,4 ms, båda under de första två sekunderna. I första sekunden mätte Node en maximal händelseslingefördröjning på 71,63 ms. GC:s största enskilda uppmätta paus i minutprovet var 13,85 ms. Ingen cgroup-strypning registrerades i något av proven, och minutprovets 59 PostgreSQL-stickprov visade inga lock-waits. Rapporten lokaliserar den korta latensöverträdelsen till anslutningskön och observerar rådgivande lås, utan att ange vilket aktörslås som orsakade kön eller vad som startade belastningsspiken.
+
+Klustren stängdes och städades. Minst 6 950 MiB ledigt observerades under minutprovet. Rårapporter och exitkoder finns i `/workspace/scratch/f01-pool-timeline-results.XaLG2I`. Aktiverade lokala färdigheter var investigation-mode, observability, verification och Supabase PostgreSQL-rådgivning. Supabase drift, Vercel, webbläsare och fysisk utrustning låg utanför det lokala provet.
+
+Ett separat disponibelt PostgreSQL-prov på samma laddrevision höll ett delat rådgivande lås på den syntetiska partneridentitetens exakta nyckel. Sex samtidiga riktiga fordonsläsningar för sex privata konton tog alla sex API-anslutningar och väntade på samma blockerare enligt `pg_blocking_pids`. När den avsiktliga blockeringen släpptes gav samtliga sex rätt kontospecifika fordon. Efter `Service.revokeSession` gav nästa anrop 401 med `SESSION_REVOKED`. Provet visar hur partnerns exklusiva identitetslås kan binda hela poolen under överlappning. Blockeringen var avsiktlig, och provet fastställer därför inte hur ofta samma förlopp inträffar spontant. Reproduceraren och utfallet ligger i samma artefaktkatalog under `partner-lock-rehearsal.*`.
+
+Den lokala laddkandidaten `b61459f` använder delat lås bara när partnerns proof-anslutning verifierar en redan etablerad identitet. Alla vanliga aktörsvägar, inklusive sessionsåterkallelse och ny identitet, behåller exklusivt lås på samma nyckel. Kandidatens nativeprov fick sex av sex kontospecifika 200-svar medan samma delade lås var kvar. En exklusiv återkallning blockerade en samtidig proof-kontroll. När skrivningen blev beständig fick det väntande anropet 401. Även den ordinarie återkallningstjänsten gav 401 för nästa kontroll i en separat session. Okänd partneridentitet nekades utan att en ny identitet skapades. Fyra nativeprov för identitet och session samt båda ordinarie partnerflöden passerade. Kandidaten ligger i en separat lokal arbetsyta.
+
+Kandidatens separata 60-sekundersprov använde samma trafik, 12 000 koncentrerade fordon och 6+4 anslutningar. Alla 18 000 HTTP-anrop fick väntade utfall, alla 36 000 observationer lagrades och exitkoden var 0. Jämfört med grundprovets 60 sekunder gick partner-p95 från 23,1 till 19,6 ms och största partner-p95 per tidsfönster från 261,4 till 105,9 ms. Största API-anslutningsväntan p95 per tidsfönster gick från 85,7 till 29,8 ms. PostgreSQL tog 60 stickprov och visade en rådgivande väntan för en anslutning. Ett par jämförbara minutprov visar beteendet under dessa körningar. Den kontrollerade låsrepetitionen visar den specifika mekanismen. Längre upprepade prov och driftacceptans återstår. Samtliga kluster togs bort och minsta lediga lagring var 6 950 MiB.
+
+### F-01 · Fem minuters koncentrerad topp
+
+Två körningar använde laddkällan `a5f7427` inklusive fordonsmigrering 063, Flexexas testverktyg `7adb908`, nativ PostgreSQL 18.6 och 12 000 fordon hos ett syntetiskt företag. Båda körde 300 sekunder med samma trafikflöde och 6+4 anslutningar som ovan. Den andra körningen fick ett ostört lokalt mätfönster. En separat processamplare läste CPU-tid från `/proc` en gång per sekund.
+
+| Prov | Väntade HTTP-utfall | Beständiga observationer | Schemalagda tapp HTTP / telemetri | Högsta läs-p95 | Exitkod |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Första körningen | 89 692 av 90 000 | 179 721 av 180 000 | 308 / 279 | 114,2 ms | 2 |
+| Kontrollerad omkörning | 90 000 av 90 000 | 180 000 av 180 000 | 0 / 0 | 22,8 ms | 0 |
+
+I första körningen blev alla accepterade operationer rätt avstämda. Samtliga tapp inträffade första minuten. CPU-strypning föregick kötopparna i båda poolerna runt sekund 33–34. Alla tio cgroup-perioder under den hårdast belastade sekunden var strypta. Högsta uppmätta API-väntan vid ett stickprov var 393 och motsvarande telemetrivärde 313. PostgreSQL-stickproven visade inga blockerande lås i det fönstret. Det finns ingen per-processmätning som avgör vad som orsakade CPU-toppen.
+
+Omkörningen hade noll strypta perioder, läs-p99 på högst 39,0 ms och telemetri-p95 på 2,2 ms. API-p95 per sekund nådde som mest 34,7 ms och högsta API-väntan i stickproven var sju. Över 299 hela sekundfönster använde PostgreSQL:s klientprocesser 282,32 CPU-sekunder och den gemensamma Node-processen för API och lastgenerator 151,47 CPU-sekunder. Processamplaren använde 2,24 CPU-sekunder. Omkörningen visar att kandidaten klarar det koncentrerade femminutersprovet under observerade förhållanden. Tappet från första körningen är kvar i resultatet.
+
+Båda tillfälliga klustren, testidentiteterna och arbetsytorna städades. Rådata, exitkoder och kontrollräknade summeringar finns lokalt under `/workspace/scratch/f01-concentrated-300s.eybXN2` och `/workspace/scratch/f01-quiet-concentrated-300s.qkOs00`. Vid detta prov krävde förkontrollen för normalprofilen minst 9 471 MiB på en disponibel testvolym. När värden kontrollerades hade `/tmp` 6 975 MiB och `/workspace` 1 992 MiB. Dygnsprovet återstår.
+
+Lastverktygets källkodshash täcker nu laddtjänstens `src/`, migreringar, paketlås och Python-planerarens källfil och låsfil. Två separat startade PostgreSQL-körningar på samma git-revision gav olika hash när en syntetisk kommentar lades till i testkopians `src/db.mjs`. Båda lastkörningarna passerade och arbetskopian städades. Äldre hashvärden gäller den tidigare, snävare filuppsättningen. Testbevis finns lokalt i `/workspace/scratch/f01-source-fingerprint.HXbSzB`. [Lastverktyg](../../scripts/quality/capacity-http.mjs)
+
+Samma laddrevision med den nya källkodshashen körde också en 60-sekunderstopp med 12 000 fordon fördelade på tolv företag. Alla 18 000 HTTP-anrop över 19 ruttscenarier gav väntade utfall och alla 36 000 observationer lagrades. Största läs-p95 var 12,0 ms och största läs-p99 29,9 ms. Telemetri-p95 var 1,8 ms. Tapp och felaktiga telemetrirader var noll. Testklustret och arbetskopian städades. Summering och rådata finns lokalt i `/workspace/scratch/f01-distributed-current.ELzfak`.
+
+### F-01 · Lagringsvakt genom slutavstämning
+
+`bf23cdb` håller samma lagringsvakt aktiv genom telemetriavstämning och PostgreSQL:s slutliga storleksavläsning. Slutkontrollen inväntar ett eventuellt pågående mätprov och gör en sista mätning. Ett sent utrymmesstopp eller PostgreSQL:s diskfullsignal registreras i JSON och ger exitkod 2. Ett redan fullföljt schema redovisas som slutfört.
+
+Tre tvåsekundersprov med nativ PostgreSQL och laddrevision `a5f7427` gav vardera 200 väntade HTTP-utfall och 460 beständiga observationer utan avstämningsfel. Normal körning gav exitkod 0. Injicerad sen platsbrist och en injicerad PostgreSQL-diskfullsignal gav exitkod 2 och rätt stopporsaker. Sexton riktade tester passerade. Testklustren städades. Körkommando och summering finns lokalt i `/workspace/scratch/f01-guard-tail-results.dC5gJE`.
+
+Volyminventeringen bekräftade att `/tmp` rymmer 9 004 MiB totalt. `/workspace` hade 1 990 MiB ledigt vid den förkontrollen. Återställningsbara beroendekopior och Docker-data gav ingen verifierad väg till normalprofilens dåvarande krav på 9 471 MiB.
+
+### F-01 · Avbrott före och efter ett sparat planresultat
+
+`8adebf0` körde sex sekunder med 12 000 fordon, normal- och topplast, 1 000 väntade HTTP-utfall, 2 120 beständiga observationer och två planjobb utan tapp. En begränsad worker fick SIGKILL efter commit före slutkvittens. Ersättaren fann kön tom. Samma jobb, resultat och lease-token fanns kvar efter ett försök. Högsta läs-p95 var 42,8 ms. Ett tidigare prov med fungerande workeråterhämtning underkändes av läs-p95 på 1 080,3 ms. Ett injicerat fel efter claim gav exitkod 2 och städade subprocessen. [Mätdata](../../../scratch/f01-worker-ack-results.uGwrW8/summary.json)
+
+`d8c4f84` stoppade en worker efter claim före lösning och commit. Ersättaren fann kön tom medan leasen var giltig. Bara testjobbets lease-tid flyttades bakåt, och nästa worker använde ny token. Ordinarie solver gav ett beständigt resultat på 1 000 Wh. HTTP-replay gav samma jobb-ID, en jobbrad och exakt två försök. Provet använder en syntetisk lease-utgång och mäter ingen återhämtningstid under faktisk dygnslast. [Körkommando](../../../scratch/f01-native-lease-recovery.OSBjqk/README.md)
+
+### F-01 · Tiominutersprov med delad CPU-kvot
+
+Fördelad 600-sekunderstopp på Flexexa `ef9ea68` och laddrepo `add7498` körde samtliga tio schemaminuter och gav exitkod 2. Av 180 000 schemalagda HTTP-anrop gav 120 543 väntat utfall. Av 360 000 schemalagda telemetriobservationer sparades 275 634. Lastgeneratorns kögräns tog 59 457 respektive 84 366 operationer. Samtliga accepterade operationer gav väntat utfall och avstämningen hittade noll felaktiga telemetrirader. Högsta läs-p95 var 7 159,2 ms. Lagringsvakten löste aldrig ut.
+
+CPU-kvoten ströp 4 077 av 6 002 perioder. Samplade processer utanför lastprovet använde 1 207,79 CPU-sekunder, främst Java, Clang och länkning från Androidbygget. De båda schemaminuterna med lägre samtidig CPU-last gav noll schematapp. Ett koncentrerat fyrasekundersprov kom igenom alla anrop och observationer men överskred läsgränsen. För referenserna, körbevis och reproduktion se [provjournal](../../../scratch/f01-current-full-peaks.6ANNix/README.md) · [Mätdata](../../../scratch/f01-current-full-peaks.6ANNix/summary.json).
+
+### F-01 · Två tiominuterstoppar utan parallellt bygge
+
+Omprovet på Flexexa `b57f6fa` och laddrepo `b574ee7` gav exitkod 0 på tolv företag och 12 000 fordon. Alla 180 000 HTTP-anrop gav rätt utfall och samtliga 360 000 schemalagda observationer sparades. Högsta läs-p95 var 10,8 ms och telemetri-p95 2,1 ms. Cgroupen ströp två av 6 003 perioder och synliga externa processer använde 6,45 CPU-sekunder. Minsta lediga utrymme var 822 MiB och det disponibla PostgreSQL-klustret städades. [Rårapport](../../../scratch/f01-quiet-full-peaks.lfb5eK/distributed-600s/peak.jsonl)
+
+Koncentrerad 600-sekunderstopp med samma revisioner och 12 000 fordon hos ett företag gav också exitkod 0. Alla 180 000 HTTP-anrop och 360 000 observationer stämdes av utan tapp eller felrader. Högsta läs-p95 var 20,8 ms på fordonssökningen, med p99 34,1 ms. Telemetri-p95 var 2,6 ms. Cgroupen ströp noll av 6 003 perioder. Minsta lediga utrymme var 822 MiB och det disponibla PostgreSQL-klustret städades. [Rårapport](../../../scratch/f01-quiet-full-peaks.lfb5eK/concentrated-600s/peak.jsonl)
+
+### F-01 · Skalad uthållighet med workeromstart och lagringsmätning
+
+Flexexa `86b3765` och laddrepo `b574ee7` körde 720 sekunder med 12 000 fordon hos ett företag. En femsekunderstopp låg mitt i normaltrafiken, med samma andel topptid som dygnsprofilen. 73 000 HTTP-anrop och 167 450 telemetriobservationer stämdes av utan tapp eller felrader. Alla tolv planjobb slutfördes, inklusive planjobbet som tappade worker-kvittensen efter commit. Högsta läs-p95 för normalfasen och toppen var 16,1 respektive 24,8 ms. Telemetri-p95 var 1,6 ms. Ingen CPU-strypning observerades under 719 hela provsekunder.
+
+Minsta fria utrymme var 1 059 MiB. Som mest observerades 176 MiB WAL. Telemetritabellen med index använde 58 499 072 byte för 167 453 historikrader inklusive tre förkontroller. Det är 349,35 byte per rad i denna körning. Prognosen behöll den historiskt uppmätta nivån på 407,00 byte för hela dygnets lagringsbudget och gav fortsatt 9 557 MiB. Den tillgängliga testvolymen underkändes i dygnsförkontrollen. [Rårapport](../../../scratch/f01-storage-calibration-720s.L0xuI0/peak.jsonl)
+
+En ny läsning med samma 720-sekunderskalibrering projicerade 20 094 003 historikrader och krävde 9 557 MiB. Arbetsytans provvolym hade 832 MiB ledigt och `/tmp` 709 MiB. `/dev/shm` hade 9 003 MiB. Förkontrollen avvisade alla tre kandidaterna. De 14 lokala proven för lastprofil, lagringsvakt och utebliven kvittens passerade. [Kalibrering](../../../scratch/f01-storage-calibration-720s.L0xuI0/calibration-preflight.json) · [Lagringsvaktens prov](../../scripts/quality/capacity-endurance.test.mjs)
+
+### F-08 · Avstämning av indexvarningar
+
+Skrivskyddade avläsningar av Supabase Advisor och `pg_constraint`/`pg_index` den 26 november kl. 16.17 UTC jämfördes per schema, tabell och främmande nyckel. Giltigt, färdigt och fullständigt B-träd med FK-kolumnerna först oavsett ordning gav 94 nycklar utan täckning. Advisor gav 89. Tio av katalogens nycklar har bara matchande partiella index och saknas i Advisors varningar. Fyra fullständiga index för `inbox_events`, `outbox_events`, `membership_roles` och `role_permissions` har FK-kolumnerna i motsatt ordning och flaggas av Advisor. Advisor omfattar även en nyckel i `private.flexexa_identity_provisioning_completions` utanför katalogurvalet. Differensen stäms av som `94 − 10 + 4 + 1 = 89`. Ingen schemaändring gjordes. [Advisors indexregel](https://supabase.com/docs/guides/database/database-linter?lint=0001_unindexed_foreign_keys)
+
+Bland de åtta tabellerna med flest observerade mutationer i katalogurvalet hade sandlådans `app_sessions` högst uppskattat radantal, 21. `fleet_plan_jobs` hade uppskattningsvis en rad och 1 874 165 sekventiella sökningar i samma kumulativa statistik. En uppföljning måste mäta frågeplanen för faktiska jobb- och föräldraoperationer vid representativ volym. Katalogräknaren anger varken vilken fråga som valde sekventiell sökning eller dess kostnad.
+
+#### Sessionslistning och återkallelse
+
+PostgreSQL 18.6 spelade upp 59 laddmigreringar och fylldes med 96 153 disponibla sessioner för 12 000 användaridentiteter. Listning och masståterkallelse kördes med effektiva rollen `charging_api` och aktiv RLS. Samtliga listvarianter returnerade samma 100 rader. Provet för främmande nyckel sökte sessionsreferenser för en befintlig användare utan sessioner. Varje tid är lokal SQL-p95. Skrivprovet infogade 1 000 nya sessioner per transaktion och återställde transaktionen efter mätning.
+
+| Kandidat | Lista | Återkallelse | FK-uppslag | Insättning | Nytt index |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tidigare frågor | 164,10 ms | 172,16 ms | 4,05 ms | 7,36 ms | 0 |
+| Avgränsad fråga | 8,89 ms | 7,74 ms | 3,30 ms | 7,36 ms | 0 |
+| Användare och utfärdare | 0,33 ms | 3,05 ms | 0,004 ms | 9,88 ms | 1,61 MiB |
+| Användare, utfärdare och tid | 0,36 ms | 2,63 ms | 0,03 ms | 15,41 ms | 8,77 MiB |
+| Endast användare | 0,34 ms | 2,44 ms | 0,02 ms | 10,54 ms | 0,98 MiB |
+
+Migration `065` väljer `(principal_id, issuer)`. Den kan avgränsa båda villkoren och täcker den främmande nyckeln. Den gav nästan samma lästid som det minsta indexet och hade lägst uppmätt insättningstid bland indexkandidaterna i provet. Samma ändring undviker att skriva om redan återkallade sessioner. Nativeprovet verifierar avgränsning till användare och utfärdare, exakt 100 listade rader, bevarad tidigare återkallelsetid och fortsatt åtkomst för den andra användaren. En skrivskyddad Supabase-kontroll bekräftade tvingande RLS och den främmande nyckeln i båda laddschemana. Det nya indexet saknades i båda. Kandidaten behöver avläsning av index, frågeplan och CloudWatch efter utrullning. [Mätdata](../../../scratch/f08-session-index.j5UGZ5/result-candidate-comparison.json) · [Provskript](../../../scratch/f08-session-index.j5UGZ5/benchmark.mjs)
+
+Det ordinarie migreringsskriptet verifierade också uppgraderingen från en journal med de 59 tidigare migrationerna och en redan skapad session. `065` lade till ett giltigt, färdigt index och en journalpost. Sessionen var oförändrad och `migrate --check` gav `ready=true` med tomma listor för väntande, okända och ändrade migrationer. [Körlogg](../../../scratch/flexexa-bridge-verification.EfHsgv/backend-targeted.log)
+
+Supabase journalförde indexet i sandbox som `20261126173017` och i produktion som `20261126174623`. En separat katalogavläsning bekräftade giltigt och redo B-träd med de två förväntade nycklarna och bibehållen tvingande RLS i båda schemana. Produktions-API:t gav 200 med verifierad databashälsa före och efter ändringen samt 401 för oinloggad säkerhetsläsning. Prestandajämförelsen ovan avser den lokala volymen. [Driftverifiering](limited-rollout.md#commerce-sessioner-och-global-utloggning)
+
+En ny Advisor-avläsning gav 87 oindexerade främmande nycklar, varav 41 i vardera laddschemat. Tidigare Advisor-underlag omfattade 89. Katalogdelen för sessionsindexet är verifierad i båda miljöerna. Den inloggade releaseacceptansen för Commerce återstår. [Advisors FK-regel](https://supabase.com/docs/guides/database/database-linter?lint=0001_unindexed_foreign_keys)
+
+#### Orderuppslag för abonnemang
+
+PostgreSQL 18.6 med 12 000 syntetiska abonnemang på `86622d8` jämförde befintligt index `(account_id, order_id)` med ett extra B-träd på `order_id`. Fyra körningar med 17 mätningar vardera gav p95 0,188–0,282 ms respektive 0,050–0,120 ms för ångeranmälans låsfråga och 0,536–0,565 ms respektive 0,117–0,121 ms för workerns faktiska riskuppdatering. Indexet upptog 760 KiB och ökade antalet buffertberöringar och mängden WAL vid 1 000 insättningar. Ägaranropet gav HTTP 200, en främmande tenant nekades och FK-skyddet stoppade radering av den länkade föräldraraden. Värdinventeringen hade noll abonnemang i produktion och tre i sandbox. Den uppmätta absoluta vinsten och den nuvarande trafiken ger inget underlag för en migration. [Körkommando och bevis](../../../scratch/f08-subscriptions.ZvaJtx/README.md) · [Frågeplaner och rådata](../../../scratch/f08-subscriptions.ZvaJtx/result.json)
+
+### F-10 · Index utan registrerad läsning
+
+Den 26 november matchades alla 89 aktuella Advisor-poster för oanvända index mot PostgreSQL 17.6 via `pg_index`, `pg_constraint` och `pg_stat_all_indexes`. Två index upprätthåller exklusionsvillkor. `asset_connections_tenant_id_provider_account_id_external_a_excl` och `consent_no_active_overlap` har noll läsningar i statistiken och skyddar fortfarande överlappningsregler vid skrivning. De övriga 87 upptog tillsammans 920 KiB. Det största indexet i gruppen upptog 16 KiB. I de fem granskade verksamhetsschemana fanns inga exakta indexdubbletter där minst en hade noll läsningar. Jämförelsen omfattade nycklar, ordning, operatorklass, villkor, uttryck och indexegenskaper.
+
+Databasens observerade `stats_reset` var 25 augusti 2026 kl. 20.33 UTC. Index som skapats senare har kortare faktisk observationsperiod. Bland träffarna finns sandboxens nya `app_sessions_principal_issuer`, schemalagd planering, förarinbjudningar och dataförfrågningar. Indexen ligger kvar. Uppföljningen ska följa de faktiska frågevägarna vid representativ last och de sällankörda flödena. [Advisors indexregel](https://supabase.com/docs/guides/database/database-linter?lint=0005_unused_index) · [Exklusionsvillkor](https://www.postgresql.org/docs/current/ddl-constraints.html#DDL-CONSTRAINTS-EXCLUSION)
+
+### F-09 · Auth-pool och global utloggning
+
+Supabase Advisor rapporterade en fast pool på 10. `flexexa-dev` körde PostgreSQL 17.6 med 60 maximala och tre reserverade anslutningar. Rollen `supabase_auth_admin` saknade egen rollgräns. Vid det skrivskyddade stickprovet sågs 13 andra klientanslutningar och inga direkta Auth-backends. Värdens `/auth/v1/health` rapporterade GoTrue `v2.199.0`. [Miljö och provmetod](../../../scratch/f09-native-auth-budget/README.md)
+
+Lokal GoTrue `v2.199.0` och PostgreSQL 18.6 kördes med samma anslutningsbudget. Fyra armar i ordningen 10, 15, 15, 10 körde totalt 96 samtidighetsprovade lösenordsinloggningar, 96 tokenförnyelser och 16 planjobb genom ordinarie API, worker och solver. Fast pool gav lösenords-p95 298,58–351,98 ms och refresh-p95 30,42–40,29 ms. Pool på 25 procent gav respektive 321,76–347,00 ms och 32,19–46,11 ms. Den större poolen öppnade fem extra anslutningar och provet visade ingen säkerställd latensvinst. Värdens inställning står kvar på 10. Nästa mätning behöver omfatta värdens Auth, övriga pooler och faktisk verksamhetslast samtidigt. [Råmätning](../../../scratch/f09-native-auth-budget/results.json)
+
+Auth-provet hittade även ett ordningsfel i global utloggning. På tidigare kod gav det reproducerat 401 efter att GoTrue lyckats med sin del. Laddrepo `964dd38` och exakt Commerce-kandidat `0654bf8` gav 200 och sparade båda lokala återkallelserna. Äldre åtkomst- och refresh-token avvisades och en ny inloggning fungerade. [Före rättning](../../../scratch/f09-native-auth-budget/revoke-broken.json) · [Efter rättning](../../../scratch/f08-commerce-release.aP45BS/gotrue-regression/revoke-fixed.json) · [Driftstatus](limited-rollout.md#commerce-sessioner-och-global-utloggning)
+
+### WAL-kompression i ett separat mätprov
+
+Fyra körningar på PostgreSQL 18.6 och laddrevision `bd44a12` jämförde `wal_compression` av och `pglz` med 12 000 resurser. `fsync`, `full_page_writes` och `synchronous_commit` var aktiva i båda fallen. Första skrivomgången efter checkpoint genererade cirka 17,0 MB WAL utan kompression och 13,4 MB med `pglz`, cirka 21 procent mindre. I senare omgångar var skillnaden liten. Samtliga fyra körningar stämde av 48 000 rader och 318 024 000 Wh. Telemetritabell och index tog lika mycket plats. Provet mätte genererad WAL och gav inget nytt värde för högsta samtidiga lagringsbehov. Dygnsprovets förkontroll ligger därför kvar på 9 557 MiB. Prov mot `/workspace`, `/tmp` och `/dev/shm` gav 418, 516 respektive 9 003 MiB ledigt. Alla 20 lokala profil- och lagringsprov passerade. [Mätresultat](/tmp/f01-wal-compression.0Gclug/result.json)
