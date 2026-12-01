@@ -18,6 +18,7 @@ const reply = (response, value, status = 200, headers = {}) => response
  .writeHead(status, { "Content-Type": "application/json", ...headers }).end(JSON.stringify(value));
 let upstream;
 let cleanupReceipt;
+let statsReceipt;
 const fixture = createServer(async (request, response) => {
  try {
   assert.equal(request.method, "POST");
@@ -29,6 +30,7 @@ const fixture = createServer(async (request, response) => {
   actions.push(input.action);
   if (input.action === "claim_email") return reply(response, null);
   if (input.action === "cleanup") return reply(response, cleanupReceipt);
+  if (input.action === "stats") return reply(response, statsReceipt);
   assert.equal(input.action, "submit");
   assert.equal(input.data.email, applicant.email);
   assert.equal(input.data.is_test, false);
@@ -131,6 +133,18 @@ async function runCron(status, authorized = true) {
  return result;
 }
 
+async function fetchStats(status) {
+ const response = await fetch(base + "/api/applications", {
+  headers: { Origin: "https://unrelated.example.invalid" }, signal: AbortSignal.timeout(5_000),
+ });
+ const result = await response.json();
+ if (errors.length) throw errors[0];
+ assert.equal(response.status, status, JSON.stringify(result));
+ assert.equal(response.headers.get("cache-control"), "no-store");
+ assert.equal(response.headers.get("access-control-allow-origin"), null);
+ return result;
+}
+
 try {
  await until(async () => {
   const response = await fetch(base + "/robots.txt", { signal: AbortSignal.timeout(500) }).catch(() => null);
@@ -202,9 +216,23 @@ try {
  assert.deepEqual(actions.slice(-2), ["cleanup", "claim_email"]);
  await until(() => logs.includes(JSON.stringify({event:"applications.cron.completed",processed:0})), "No successful cron log");
 
+ actions.length = 0;
+ const invalidStats = [null, [], false, {}, { count: 93 }, { count: "93", remaining: 907 },
+  { count: -1, remaining: 0 }, { count: 93, remaining: 0.5 }, { error: privateDetail }];
+ for (const receipt of invalidStats) {
+  statsReceipt = receipt;
+  const {requestId, ...result} = await fetchStats(502);
+  assert.match(requestId, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(result, {error:"Antalet kan inte hämtas just nu."});
+  await until(() => logs.includes(JSON.stringify({event:"applications.failure",action:"stats",code:"INVALID_STATS_RESPONSE",requestId})), "No stats failure log");
+ }
+ assert.deepEqual(actions, Array(invalidStats.length).fill("stats"));
+ statsReceipt = {count:93,remaining:907,private_detail:privateDetail};
+ assert.deepEqual(await fetchStats(200), {count:93,remaining:907});
+
  for (const privateValue of [privateDetail, applicant.email, secret, cronToken]) assert.ok(!logs.includes(privateValue));
  assert.deepEqual(errors, []);
- console.log("Production Next application submission and cron: bounded input, safe receipt failures, and email queue reached only after positive acknowledgement.");
+ console.log("Production Next application submission, statistics and cron: bounded input, correlated receipt failures, and successful recovery.");
 } finally {
  if (child.exitCode === null) {
   child.kill("SIGTERM");

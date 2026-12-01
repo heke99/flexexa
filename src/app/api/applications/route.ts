@@ -8,7 +8,11 @@ export const maxDuration=120;
 export const revalidate=0;
 const applicationBodyLimit = 8192;
 async function fetchPublicStats() {
- const {count,remaining}=await rpc("stats");
+ const result = await rpc<unknown>("stats");
+ if (!result || typeof result !== "object" || !("count" in result) || !("remaining" in result)) {
+  throw new ApplicationError("INVALID_STATS_RESPONSE", 502);
+ }
+ const {count,remaining} = result;
  if(typeof count!=="number"||!Number.isSafeInteger(count)||count<0||
     typeof remaining!=="number"||!Number.isSafeInteger(remaining)||remaining<0) {
   throw new ApplicationError("INVALID_STATS_RESPONSE",502);
