@@ -323,3 +323,17 @@ Den ordinarie cron-körningen 11.20 svensk tid rapporterade slutfört på den ny
 Auditprov `a539b63` verifierar tenantisolering, plattformsåtkomst och återkallelse under rollback. PostgreSQL 17.6 och 18.6 gav sex godkända prov vardera för uppdelad och samlad policy. Auth-raderna och deras versionsmarkörer var oförändrade. Värdprovet kräver två verifierade disponibla företag, två auditläsare och en redan giltig plattformsadministratörssession. [Körinstruktion](audit-events-rls.md)
 
 Kapacitetsrevision `654bf9c` kör Commerces Stripe-webhook och betalningsarbetare tillsammans med trafik, telemetri, planjobb, operatörsimport och rapporter. En nätverksfri syntetisk Stripe-läsare gav tre fakturaflöden från försenad betalning till betald. Alla sex unika händelser blev klara, tre dubbletter gav ingen ny effekt och två ogiltiga leveranser avvisades utan lagring. Åttasekundersprovet med 12 000 fordon verifierade också 1 000 ordinarie HTTP-anrop, 2 610 telemetriobservationer, tre planjobb, tre CDR-batcher och tre rapporter. 25 riktade prov passerade. Hela dygnsprovet, verklig operatörswebhook och betald Stripe-förnyelse återstår. [Kapacitetsjournal](capacity-verification.md)
+
+### Övertagande 1 december 2026
+
+Avläst 13.20 UTC. Vercel-produktion för `flexexa` är `dpl_9hpLJ1rkyfafDKH1qiR6pv1attdR` från `d48eeab`. Produktionsbygget av `main` `d3879e4` avbröts av spärren i `vercel.json`, så äldre webbkod återpublicerades inte. `www.flexexa.com` gav 200 med HSTS och CSP, apex gav 308 till www och `ladda.flexexa.com` gav 200. Arbetsgrenarnas toppar `12ad062` och `21a44c8` har samma källträd som de verifierade `dbef25e` respektive `d16c303`.
+
+Supabase Advisor för `flexexa-dev` flaggar fortfarande avstängt skydd mot läckta lösenord (F-05). Det kräver en ändring i projektets Auth-inställningar. Båda laddschemana innehåller tabellen `orders`.
+
+**F-01 dygnsprov.** Arbetsmiljön har 61 GiB ledigt på en skrivbar volym. Kalibreringen på 120 s med samtliga dygnsflaggor och 12 000 koncentrerade fordon gav exitkod 0, 30 450 av 30 450 observationer, noll tapp och noll felrader. Förkontrollen med budgeten WAL 512, temporärt 128, övriga relationer 256 och byggreserv 512 MiB krävde 10 074 MiB mot 60 026 MiB ledigt. Hela profilen på 86 400 s startade 2026-12-01T13:23:48Z med Flexexa-verktyget `12ad062` (källträd `dbef25e`), laddrepo `21a44c8` (källträd `d16c303`), PostgreSQL 18.6 och delade pooler 6+4. Ingen annan bygg- eller testlast körs på värden under provet.
+
+**Blockerade förutsättningar.**
+- AWS-nycklarna i arbetsmiljön avvisas med `InvalidClientTokenId`. Den privata simulatoruppgiften i ECS, ECR-skanning och CloudWatch-avläsning kräver giltig AWS-identitet.
+- Ingen Stripe-testnyckel finns i arbetsmiljön. Det betalda v5-köpet och testklockan kräver nyckel för rätt Stripe-sandbox med behörighet att skapa, flytta och radera testklockor samt rätt v5-testpris.
+- Det autentiserade admin- och audit-provet kräver en behörig operatör med registrerad TOTP-faktor och adminvärden i skyddad preview.
+- F-05 kräver att skyddet mot läckta lösenord aktiveras i Supabase Auth.
