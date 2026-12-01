@@ -3,9 +3,32 @@ import {registerHooks} from 'node:module';
 import assert from 'node:assert/strict';
 
 const hooks=registerHooks({resolve(specifier,context,next){return specifier==='server-only'?{shortCircuit:true,url:'data:text/javascript,export%20{}'}:next(specifier,context);}});
-const {sendPendingEmails,rpc,adminRpc,networkHash,reportApplicationFailure}=await import('../src/domains/applications/server.ts');
+const {sendPendingEmails,rpc,adminRpc,networkHash,reportApplicationFailure,applicationTestStatus}=await import('../src/domains/applications/server.ts');
 hooks.deregister();
 
+test('only the explicitly configured preview delivery address becomes a test submission', t => {
+ const originalEnv = process.env.VERCEL_ENV;
+ const originalAddress = process.env.FLEXEXA_APPLICATION_TEST_EMAIL;
+ t.after(() => {
+  if (originalEnv === undefined) delete process.env.VERCEL_ENV;
+  else process.env.VERCEL_ENV = originalEnv;
+  if (originalAddress === undefined) delete process.env.FLEXEXA_APPLICATION_TEST_EMAIL;
+  else process.env.FLEXEXA_APPLICATION_TEST_EMAIL = originalAddress;
+ });
+ const fixture = 'delivered+flexexa-1130@resend.dev';
+ process.env.FLEXEXA_APPLICATION_TEST_EMAIL = ' Delivered+Flexexa-1130@resend.dev ';
+ process.env.VERCEL_ENV = 'preview';
+ assert.equal(applicationTestStatus(fixture), true);
+ assert.equal(applicationTestStatus('delivered@resend.dev'), null);
+ assert.equal(applicationTestStatus('bounced+flexexa-1130@resend.dev'), null);
+ assert.equal(applicationTestStatus('applicant@example.invalid'), false);
+ process.env.FLEXEXA_APPLICATION_TEST_EMAIL = 'applicant@example.invalid';
+ assert.equal(applicationTestStatus('applicant@example.invalid'), null);
+ process.env.FLEXEXA_APPLICATION_TEST_EMAIL = fixture;
+ process.env.VERCEL_ENV = 'production';
+ assert.equal(applicationTestStatus(fixture), null);
+ assert.equal(applicationTestStatus('applicant@example.invalid'), false);
+});
 const jobId = '23c49560-d404-4b0e-a525-35ae2642ba3b';
 const claimId = attempt => '5a8494a1-8670-4f07-a00d-' + String(attempt).padStart(12, '0');
 const emailPayload = {
@@ -67,6 +90,40 @@ test('only JSON null means no email job and malformed claims cause no side effec
   await assert.rejects(sendPendingEmails(), { code: 'INVALID_EMAIL_CLAIM', status: 502 });
  }
  assert.equal(calls.mock.callCount(), invalid.length + 1);
+});
+
+test('a preview worker requires the exact simulator claim before contacting the provider', async t => {
+ setup(t, []);
+ const email = 'delivered+scope-test@resend.dev';
+ const scopedPayload = { ...emailPayload, to: [email] };
+ let claim = Response.json({}, {status:400});
+ const actions = [];
+ t.mock.method(globalThis, 'fetch', async (url, options) => {
+  if (url === 'https://api.resend.com/emails') {
+   actions.push('provider');
+   assert.equal(options.headers['Idempotency-Key'], 'flexexa-application-' + jobId);
+   assert.deepEqual(JSON.parse(options.body), scopedPayload);
+   return Response.json({id:'simulated-provider'});
+  }
+  const {action,data} = JSON.parse(options.body);
+  actions.push(action);
+  if (action === 'claim_test_email') {
+   assert.deepEqual(data, {email});
+   return claim;
+  }
+  assert.equal(action, 'finish_email');
+  assert.deepEqual(data, {id:jobId,claim_token:claimId(1),outcome:'sent',error:'',provider_id:'simulated-provider'});
+  return Response.json({updated:1});
+ });
+ await assert.rejects(sendPendingEmails(1, email), {code:'DATABASE_UNAVAILABLE',status:503});
+ claim = Response.json(emailClaim(1));
+ await assert.rejects(sendPendingEmails(1, email), {code:'INVALID_EMAIL_CLAIM',status:502});
+ claim = Response.json(null);
+ assert.equal(await sendPendingEmails(1, email), 0);
+ assert.deepEqual(actions, Array(3).fill('claim_test_email'));
+ claim = Response.json({ ...emailClaim(1), payload: scopedPayload });
+ assert.equal(await sendPendingEmails(1, email), 1);
+ assert.deepEqual(actions.slice(-3), ['claim_test_email','provider','finish_email']);
 });
 
 test('an accepted email whose response was lost is reconciled with the same provider key', async t => {

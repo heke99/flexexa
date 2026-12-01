@@ -1,6 +1,6 @@
 import {unstable_cache} from "next/cache";
 import {after,NextResponse} from "next/server";
-import {rpc,networkHash,sendPendingEmails,validOrigin,reportApplicationFailure,ApplicationError,settings} from "@/domains/applications/server";
+import {rpc,networkHash,sendPendingEmails,validOrigin,reportApplicationFailure,ApplicationError,settings,applicationTestStatus} from "@/domains/applications/server";
 import {validateApplication} from "@/domains/applications/validation";
 import {JsonRequestError,readBoundedJson} from "@/lib/bounded-json-request";
 export const maxDuration=120;
@@ -58,10 +58,12 @@ export async function POST(request: Request) {
  } catch (error) {
   return NextResponse.json({ error: error instanceof Error ? error.message : "Kontrollera formuläret." }, { status: 400, headers });
  }
+ const isTest = applicationTestStatus(data.email);
+ if (isTest === null) return NextResponse.json({ error: "Ange en giltig mejladress." }, { status: 400, headers });
  try {
   const result = await rpc<unknown>("submit", {
    ...data,
-   is_test: process.env.VERCEL_ENV === "preview" && data.email === process.env.FLEXEXA_APPLICATION_TEST_EMAIL,
+   is_test: isTest,
    network_hash: networkHash(request),
   });
   if (!result || typeof result !== "object" || Array.isArray(result)) {
@@ -74,11 +76,19 @@ export async function POST(request: Request) {
       !("created" in result) || typeof result.created !== "boolean") {
    throw new ApplicationError("INVALID_APPLICATION_RECEIPT", 502);
   }
-  after(async () => {
-   try { await sendPendingEmails(); }
-   catch (error) { reportApplicationFailure("application_email_queue", error); }
+  // Preview may share the production database. Leave ordinary jobs to cron.
+  if (isTest || process.env.VERCEL_ENV !== "preview") {
+   after(async () => {
+    try {
+     if (isTest) await sendPendingEmails(1, data.email);
+     else await sendPendingEmails();
+    } catch (error) { reportApplicationFailure("application_email_queue", error); }
+   });
+  }
+  return NextResponse.json({
+   ok: true,
+   message: "Tack! Om mejladressen inte redan är registrerad har din ansökan sparats. Bekräftelsen skickas till din mejladress. Kontrollera även skräpposten.",
   });
-  return NextResponse.json({ ok: true, message: "Tack! Om mejladressen inte redan är registrerad har din ansökan sparats. Bekräftelsen skickas till din mejladress. Kontrollera även skräpposten." });
  } catch (error) {
   const { failure, requestId, headers } = reportApplicationFailure("submit", error);
   return NextResponse.json({ error: "Ansökan kunde inte sparas. Försök igen om en stund.", requestId }, { status: failure.status, headers });

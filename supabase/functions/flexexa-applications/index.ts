@@ -1,7 +1,10 @@
-const serverActions = new Set(["stats", "submit", "claim_email", "finish_email", "cleanup"]);
-const adminActions = new Set(["owner_login", "admin_list"]);
+import { verifiedAdminSession } from "../_shared/verified-admin-session.ts";
+
+const serverActions = new Set(["stats", "submit", "claim_email", "claim_test_email", "finish_email", "cleanup"]);
+const adminActions = new Set(["owner_login", "admin_list", "platform_inventory"]);
 const tokenPattern = /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/;
 const actorPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const testRecipientPattern = /^delivered(?:\+[a-z0-9][a-z0-9._-]{0,53})?@resend\.dev$/;
 const noStore = { "Cache-Control": "no-store" };
 
 function error(code: string, status: number) {
@@ -39,7 +42,14 @@ export async function handleApplications(request: Request) {
 
  try {
   const admin = adminActions.has(input.action);
+  const inventory = input.action === "platform_inventory";
+  const testClaim = input.action === "claim_test_email";
+  if (testClaim && (Object.keys(input.data).length !== 1 || typeof input.data.email !== "string" ||
+   !testRecipientPattern.test(input.data.email))) return error("INVALID_INPUT", 400);
+  if (inventory && (Object.keys(input.data).length !== 1 ||
+   typeof input.data.correlation_id !== "string" || !actorPattern.test(input.data.correlation_id))) return error("INVALID_INPUT", 400);
   let actor: string | undefined;
+  let session: string | null = null;
   if (admin) {
    const authorization = request.headers.get("authorization");
    if (!authorization || authorization.length > 16391 || !tokenPattern.test(authorization)) {
@@ -57,12 +67,22 @@ export async function handleApplications(request: Request) {
     return error("INVALID_AUTH_RESPONSE", 502);
    }
    actor = user.id;
+   if (inventory) {
+    const verified = verifiedAdminSession(authorization.slice(7), actor, url);
+    if (verified?.assurance !== "aal2" || user.is_anonymous === true) return error("ACCESS_DENIED", 403);
+    session = verified.session;
+   }
   }
 
-  const result = await fetch(url + "/rest/v1/rpc/" + (admin ? "flexexa_applications_admin" : "flexexa_applications"), {
+  const rpc = inventory ? "flexexa_platform_charging_inventory_for_actor" : admin ? "flexexa_applications_admin"
+   : testClaim ? "flexexa_claim_application_test_email" : "flexexa_applications";
+  const args = inventory ? { p_secret: input.secret, p_actor: actor, p_session: session, p_correlation: input.data.correlation_id }
+   : testClaim ? { p_secret: input.secret, p_email: input.data.email }
+   : { p_action: input.action, p_secret: input.secret, p_data: input.data, ...(admin && { p_actor: actor }) };
+  const result = await fetch(url + "/rest/v1/rpc/" + rpc, {
    method: "POST",
    headers: { apikey: service, Authorization: "Bearer " + service, "Content-Type": "application/json" },
-   body: JSON.stringify({ p_action: input.action, p_secret: input.secret, p_data: input.data, ...(admin && { p_actor: actor }) }),
+   body: JSON.stringify(args),
    redirect: "error", signal: AbortSignal.timeout(6000),
   });
   if (result.status === 429) return rateLimited(result);
