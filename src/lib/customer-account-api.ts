@@ -4,13 +4,22 @@ import { randomUUID } from "node:crypto";
 import { inspectCustomerPreview } from "@/lib/customer-preview-settings";
 import { isCustomerResourceId } from "@/lib/customer-accounts";
 import type { RequestedProductKey } from "@/lib/customer-product-access";
+import { JsonRequestError, readBoundedJson } from "@/lib/bounded-json-request";
+import { isPrivacyRequestKind, personalProfileExport, privacyReceipt, type PrivacyRequestKind } from "@/lib/customer-privacy";
 import type { CustomerVehicleListPath } from "@/lib/customer-vehicles";
 
 const authErrors = ["MFA_REQUIRED", "RECOVERY_REQUIRED", "VERIFIED_EMAIL_REQUIRED"];
 type AccountApiPath = "/v1/accounts" | `/v1/accounts/${string}/product-access` |
   `/v1/accounts/${string}/orders?limit=10` | CustomerVehicleListPath |
-  `/v1/accounts/${string}/sessions?limit=10` | `/v1/accounts/${string}/sessions/${string}`;
-type AccountWrite = { status: 201 | 202; body: () => object | Response | Promise<object | Response> };
+  `/v1/accounts/${string}/sessions?limit=10` | `/v1/accounts/${string}/sessions/${string}` |
+  `/v1/accounts/${string}/${"privacy-requests" | "personal-data-export"}`;
+type AccountWrite = {
+  status: 200 | 201 | 202;
+  body: () => object | Response | Promise<object | Response>;
+  idempotencyKey?: string;
+  conflict?: string;
+  reauthentication?: boolean;
+};
 type TechnicalClass = "CONFIGURATION_INVALID" | "COMMERCE_TIMEOUT" | "COMMERCE_INVALID_RESPONSE" |
   "COMMERCE_REJECTED" | "COMMERCE_UNAVAILABLE" | "COMMERCE_TRANSPORT";
 
@@ -29,6 +38,7 @@ function customerRouteType(request: Request) {
   switch (resource) {
     case "produkter": return detail ? "product-request" : "products";
     case "bestallningar": return "orders";
+    case "integritet": return detail === "utdrag" ? "personal-data-export" : "privacy-request";
     case "fordon": return "vehicles";
     case "laddningar": return detail ? "session-detail" : "sessions";
     default: return request.method === "POST" ? "account-create" : "accounts";
@@ -57,6 +67,48 @@ export async function createCustomerPersonalAccount(request: Request) {
       !isCustomerResourceId(payload.id) || payload.kind !== "personal" || !validAccountName(payload.name)) return null;
     return { id: payload.id, kind: payload.kind, name: payload.name };
   }, { status: 201, body: () => accountCreationBody(request) });
+}
+
+export async function writeCustomerPrivacy(request: Request, accountId: string, operation: "request" | "export") {
+  const validAccount = isCustomerResourceId(accountId);
+  const isExport = operation === "export";
+  const path = validAccount ? `/v1/accounts/${accountId}/${isExport ? "personal-data-export" : "privacy-requests"}` as const : null;
+  const idempotencyKey = request.headers.get("idempotency-key") ?? "";
+  let kind: PrivacyRequestKind | undefined;
+  const response = await customerAccountApi(request, path, payload => {
+    if (isExport) return personalProfileExport(payload, accountId);
+    return kind ? privacyReceipt(payload, kind) : null;
+  }, {
+    status: isExport ? 200 : 201,
+    ...(isExport ? {} : { idempotencyKey, conflict: "IDEMPOTENCY_CONFLICT" }),
+    reauthentication: true,
+    body: async () => {
+      if (new URL(request.url).search) return respond({ error: "INVALID_INPUT" }, 400);
+      if (request.headers.get("content-type")?.split(";")[0] !== "application/json") {
+        return respond({ error: "JSON_REQUIRED" }, 415);
+      }
+      if (!isExport && !/^[A-Za-z0-9._:-]{8,160}$/.test(idempotencyKey)) {
+        return respond({ error: "IDEMPOTENCY_REQUIRED" }, 400);
+      }
+      try {
+        const payload = await readBoundedJson(request, 512);
+        if (!payload || typeof payload !== "object" || Array.isArray(payload)) return respond({ error: "INVALID_INPUT" }, 400);
+        if (isExport && Object.keys(payload).length === 0) return {};
+        if (!isExport && Object.keys(payload).length === 1 && "kind" in payload && isPrivacyRequestKind(payload.kind)) {
+          kind = payload.kind;
+          return { kind };
+        }
+        return respond({ error: "INVALID_INPUT" }, 400);
+      } catch (error) {
+        return error instanceof JsonRequestError && error.status === 413
+          ? respond({ error: "BODY_TOO_LARGE" }, 413) : respond({ error: "INVALID_INPUT" }, 400);
+      }
+    },
+  });
+  if (isExport && response.ok) {
+    response.headers.set("Content-Disposition", 'attachment; filename="flexexa-kontouppgifter.json"');
+  }
+  return response;
 }
 
 function validAccountName(name: unknown): name is string {
@@ -133,7 +185,8 @@ async function customerAccountApi(
     const upstream = await fetch(new URL(path, config.apiUrl), {
       method: write ? "POST" : "GET",
       headers: { Authorization: authorization, Accept: "application/json",
-        ...(write ? { "Content-Type": "application/json" } : {}) },
+        ...(write ? { "Content-Type": "application/json" } : {}),
+        ...(write?.idempotencyKey ? { "Idempotency-Key": write.idempotencyKey } : {}) },
       ...(write ? { body: JSON.stringify(body) } : {}),
       cache: "no-store",
       redirect: "error",
@@ -153,11 +206,14 @@ async function customerAccountApi(
         return null;
       });
       if (upstream.status === 403) {
-        const error = authErrors.includes(payload?.error) ? payload.error : "ACCESS_DENIED";
+        const known = authErrors.includes(payload?.error) ||
+          (write?.reauthentication && payload?.error === "REAUTHENTICATION_REQUIRED");
+        const error = known ? payload.error : "ACCESS_DENIED";
         return send({ error }, 403);
       }
       if (payload?.error === "INVALID_CURSOR") return send({ error: "INVALID_CURSOR" }, 400);
     }
+    if (upstream.status === 409 && write?.conflict) return send({ error: write.conflict }, 409);
     if (upstream.status === 409 && write?.status === 201) return send({ error: "PERSONAL_ACCOUNT_UNAVAILABLE" }, 409);
     if (!upstream.ok) return technicalFailure(upstream.status >= 500 ? "COMMERCE_UNAVAILABLE" : "COMMERCE_REJECTED", 503, upstream.status);
     if (write && upstream.status !== write.status) return technicalFailure("COMMERCE_INVALID_RESPONSE", 503, upstream.status);

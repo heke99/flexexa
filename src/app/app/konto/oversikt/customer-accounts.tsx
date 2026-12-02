@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { accountRoleLabels, type CustomerAccount } from "@/lib/customer-accounts";
 import type { RequestedProductKey } from "@/lib/customer-product-access";
 import type { CustomerVehiclePage } from "@/lib/customer-vehicles";
+import { CustomerPrivacy } from "./customer-privacy";
 import { CustomerProducts, type ProductSelection } from "./customer-products";
 import { CustomerOrdersPanel, type OrderSelection } from "./customer-orders";
 import { CustomerVehiclesPanel, type VehicleSelection } from "./customer-vehicles";
@@ -621,6 +622,19 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
     }
   }
 
+  const privateAccount = accounts?.find(account => account.kind === "personal" && account.role === "owner");
+  async function requestPrivacy(path: string, body: object, signal: AbortSignal, key?: string) {
+    const login = active.current;
+    if (!login) throw Error(expired);
+    const options = accountRequest(login, signal);
+    const response = await fetch(path, { ...options, method: "POST",
+      headers: { ...options.headers, "Content-Type": "application/json", ...(key ? { "Idempotency-Key": key } : {}) },
+      body: JSON.stringify(body),
+    });
+    if (active.current !== login) throw Error(expired);
+    return response;
+  }
+
   const selected = accounts?.find(account => account.id === products?.accountId);
   const orderAccount = accounts?.find(account => account.id === orders?.accountId && account.role !== "driver");
   const vehicleAccount = accounts?.find(account => account.id === vehicles?.accountId);
@@ -649,7 +663,8 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
       {vehicles && vehicleAccount && <CustomerVehiclesPanel selection={vehicles}
         retry={() => void showVehicles(vehicleAccount)} loadMore={page => void showVehicles(vehicleAccount, page)} />}
       {sessions && sessionAccount && <CustomerSessionsPanel selection={sessions} open={id => void showSessions(sessionAccount, id)} />}
-      {accounts && !accounts.some(account => account.kind === "personal" && account.role === "owner") &&
+      {privateAccount && <CustomerPrivacy key={privateAccount.id} accountId={privateAccount.id} request={requestPrivacy} />}
+      {accounts && !privateAccount &&
         <form className="wizard-form" method="post" onSubmit={createPersonal} aria-busy={creatingPersonal}>
           <h3>Skapa privatkonto</h3>
           <label>Kontonamn<input ref={personalName} maxLength={160} required disabled={creatingPersonal} /></label>

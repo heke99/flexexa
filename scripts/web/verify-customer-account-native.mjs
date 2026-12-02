@@ -118,6 +118,7 @@ try {
     '-subj', `/CN=${loopback}`, '-addext', `subjectAltName=IP:${loopback}`, '-keyout', privateKey, '-out', certificate]);
   const orderPaths = new Set([scenario.company, scenario.customer].map(id => `/v1/accounts/${id}/orders?limit=10`));
   let upstreamReads = 0, accountWrites = 0, productReads = 0, productWrites = 0, orderReads = 0, vehicleReads = 0, sessionReads = 0, unexpectedRequests = 0, redirectUpstream = false;
+  let privacyCalls = 0, wrongExportAccount = false;
   tls = createHttpsServer({ key: await readFile(privateKey), cert: await readFile(certificate) }, async (request, response) => {
     const accountList = request.url === '/v1/accounts';
     const productAccess = request.url === productPath;
@@ -127,7 +128,10 @@ try {
     const sessionPath = /^\/v1\/accounts\/([0-9a-f-]{36})\/sessions(?:\?limit=10|\/[0-9a-f-]{36})$/.exec(request.url);
     const knownSessionAccount = sessionPath && [scenario.customer, scenario.other, scenario.company].includes(sessionPath[1]);
     const accountWrite = accountList && request.method === 'POST';
-    const write = accountWrite || (productAccess && request.method === 'POST');
+    const privacyPath = /^\/v1\/accounts\/([0-9a-f-]{36})\/(personal-data-export|privacy-requests)$/.exec(request.url);
+    const privacyWrite = request.method === 'POST' && privacyPath &&
+      [scenario.customer, scenario.other, scenario.company].includes(privacyPath[1]);
+    const write = accountWrite || privacyWrite || (productAccess && request.method === 'POST');
     if ((!write && (request.method !== 'GET' || (!accountList && !productAccess && !orderList && !knownVehicleAccount && !knownSessionAccount))) || request.headers.cookie || request.headers.origin) {
       unexpectedRequests += 1;
       response.writeHead(400).end();
@@ -138,6 +142,7 @@ try {
     else if (orderList) orderReads += 1;
     else if (knownVehicleAccount) vehicleReads += 1;
     else if (knownSessionAccount) sessionReads += 1;
+    else if (privacyWrite) privacyCalls += 1;
     else if (write) productWrites += 1;
     else productReads += 1;
     if (redirectUpstream) {
@@ -149,13 +154,18 @@ try {
       if (write) for await (const chunk of request) chunks.push(chunk);
       const body = write ? Buffer.concat(chunks).toString() : undefined;
       if (accountWrite) assert.deepEqual(JSON.parse(body), { name: 'Mitt nya privatkonto' });
-      else if (write) assert.equal(body, '{"productKey":"energy_optimization"}');
+      else if (write && !privacyWrite) assert.equal(body, '{"productKey":"energy_optimization"}');
       const result = await fetchLocal(`${stackApi}${request.url}`, {
         method: request.method,
-        headers: { Authorization: request.headers.authorization ?? '', ...(write ? { 'Content-Type': 'application/json' } : {}) },
+        headers: { Authorization: request.headers.authorization ?? '', ...(write ? { 'Content-Type': 'application/json' } : {}),
+          ...(privacyWrite && request.headers['idempotency-key'] ? { 'Idempotency-Key': request.headers['idempotency-key'] } : {}) },
         body,
       });
       response.writeHead(result.status, { 'Content-Type': result.headers.get('content-type') });
+      if (privacyWrite && wrongExportAccount && result.ok) {
+        const payload = await result.json();
+        return response.end(JSON.stringify({ ...payload, account: { ...payload.account, id: scenario.other } }));
+      }
       response.end(Buffer.from(await result.arrayBuffer()));
     } catch {
       response.writeHead(502).end();
@@ -242,6 +252,41 @@ try {
   assert.equal(productReads, 4);
   assert.equal(productWrites, 4);
   assert.equal(upstreamReads, 5);
+
+  const privacy = async (id, resource, token, body, key, status, origin = nextOrigin) => {
+    const response = await fetchLocal(`${nextOrigin}/api/kundkonto/${id}/integritet/${resource}`, {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(key ? { 'Idempotency-Key': key } : {}) },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.match(response.headers.get('x-request-id') ?? '', /^[0-9a-f-]{36}$/);
+    assert.equal(response.headers.get('content-disposition'), resource === 'utdrag' && response.ok
+      ? 'attachment; filename="flexexa-kontouppgifter.json"' : null);
+    return response.json();
+  };
+  const key = randomUUID();
+  await privacy(scenario.customer, 'begaran', null, { kind: 'erasure' }, key, 401);
+  await privacy(scenario.customer, 'begaran', recipient, { kind: 'erasure' }, key, 403, 'https://other.invalid');
+  await privacy(scenario.customer, 'begaran', recipient, { kind: 'erasure', note: 'x'.repeat(512) }, key, 413);
+  await privacy(scenario.customer, 'begaran', recipient, { kind: 'erasure' }, null, 400);
+  assert.equal(privacyCalls, 0);
+  await privacy(scenario.customer, 'begaran', outsider, { kind: 'erasure' }, key, 403);
+  await privacy(scenario.company, 'utdrag', owner, {}, null, 403);
+  const receipt = await privacy(scenario.customer, 'begaran', recipient, { kind: 'erasure' }, key, 201);
+  assert.deepEqual(receipt, { reference: receipt.reference, status: 'received', kind: 'erasure' });
+  assert.match(receipt.reference, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(await privacy(scenario.customer, 'begaran', recipient, { kind: 'erasure' }, key, 201), receipt);
+  assert.deepEqual(await privacy(scenario.customer, 'begaran', recipient, { kind: 'access' }, key, 409), { error: 'IDEMPOTENCY_CONFLICT' });
+  const accountExport = await privacy(scenario.customer, 'utdrag', recipient, {}, null, 200);
+  assert.equal(accountExport.account.id, scenario.customer);
+  assert.equal(accountExport.profile.email, scenario.recipient.email);
+  await privacy(scenario.customer, 'utdrag', outsider, {}, null, 403);
+  wrongExportAccount = true;
+  assert.deepEqual(await privacy(scenario.customer, 'utdrag', recipient, {}, null, 503), { error: 'UNAVAILABLE' });
+  wrongExportAccount = false;
+  console.log('Verified personal profile export, idempotent privacy intake, same-origin and two-tenant denial through Next and PostgreSQL.');
 
   const fixture = async path => {
     const response = await fetchLocal(`${stackControl}/scenario/${scenario.id}/${path}`, {

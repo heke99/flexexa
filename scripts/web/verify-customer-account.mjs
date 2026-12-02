@@ -36,6 +36,8 @@ const accounts = {
 };
 const userIds = { first: randomUUID(), second: randomUUID() };
 const productPath = ({ id }) => `/v1/accounts/${id}/product-access`;
+const privacyCalls = [];
+const privacyReference = '33333333-4444-4555-8666-777777777777';
 const privateOrder = '77777777-7777-4777-8777-777777777777';
 const companyOrder = '88888888-8888-4888-8888-888888888888';
 const personalSession = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
@@ -242,6 +244,25 @@ try {
         if (loseAccountCreationReply) { loseAccountCreationReply = false; return reply(503, { error: 'UNAVAILABLE' }); }
         if (heldAccountCreationReply) await heldAccountCreationReply;
         return reply(201, { id: created.id, kind: created.kind, name: created.name });
+      }
+      if (url.pathname === `/v1/accounts/${personal.id}/privacy-requests` && req.method === 'POST') {
+        const input = await requestBody(req);
+        if (actor !== 'first') return reply(403, { error: 'FORBIDDEN' });
+        if (input.kind !== 'access' || !req.headers['idempotency-key'] || req.headers.origin || req.headers.cookie) {
+          return reply(400, { error: 'INVALID_INPUT' });
+        }
+        privacyCalls.push(req.headers['idempotency-key']);
+        if (privacyCalls.length === 1) return reply(503, { error: 'UNAVAILABLE' });
+        return reply(201, { status: 'received', kind: 'access', reference: privacyReference });
+      }
+      if (url.pathname === `/v1/accounts/${personal.id}/personal-data-export` && req.method === 'POST') {
+        const input = await requestBody(req);
+        if (actor !== 'first' || Object.keys(input).length || req.headers.origin || req.headers.cookie) {
+          return reply(403, { error: 'FORBIDDEN' });
+        }
+        return reply(200, { version: 1, generatedAt: '2026-11-21T10:00:00.000Z',
+          account: { id: personal.id, name: personal.name, kind: personal.kind, createdAt: '2026-11-20T10:00:00.000Z' },
+          profile: { email: user.email } });
       }
       const orderAccount = /^\/v1\/accounts\/([^/]+)\/orders$/.exec(url.pathname)?.[1];
       if (orderAccount && req.method === 'GET' && url.search === '?limit=10') {
@@ -490,6 +511,20 @@ try {
   assert.doesNotMatch(await text(), /Skapa privatkonto/);
   assert.doesNotMatch(await text(), /Konto Blå/);
   assert.equal(await execute('return document.querySelector("main h2")?.textContent?.trim();'), 'Mina konton');
+  await clickButton('Skicka begäran');
+  await pending(async () => (await text()).includes('Åtgärden kunde inte genomföras. Försök igen.'));
+  await clickButton('Skicka begäran');
+  await pending(async () => (await text()).includes(privacyReference));
+  assert.equal(privacyCalls.length, 2);
+  assert.equal(privacyCalls[0], privacyCalls[1], 'A privacy retry needs the same idempotency key');
+  await execute(`const create = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = blob => { blob.text().then(text => window.profileExport = text); return create(blob); };`);
+  await clickButton('Ladda ned kontouppgifter');
+  await pending(() => execute('return typeof window.profileExport === "string"'));
+  const exported = JSON.parse(await execute('return window.profileExport;'));
+  assert.equal(exported.account.id, personal.id);
+  assert.equal(exported.profile.email, 'first@example.test');
+  verified.push('signed-in personal profile download and privacy reference with idempotent retry');
   const delayedProduct = Promise.withResolvers();
   nextProductReply.set(personal.id, delayedProduct.promise);
   try {
