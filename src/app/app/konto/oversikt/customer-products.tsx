@@ -26,7 +26,7 @@ export function CustomerProducts({ account, products, retry, requestAccess }: {
   account: CustomerAccount;
   products: ProductSelection;
   retry: () => void;
-  requestAccess?: (key: RequestedProductKey) => void;
+  requestAccess: ((key: RequestedProductKey) => void) | undefined;
 }) {
   const title = useRef<HTMLHeadingElement>(null);
   return <section id="account-products" aria-labelledby="account-products-title" aria-busy={products.status === "loading"}>
