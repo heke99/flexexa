@@ -16,3 +16,4 @@ December meter month closes 2026-12-31T23:00:00Z. Renewal payment and credit pro
 ℹ pass 20
 ℹ fail 0
 ℹ skipped 0
+Stripe preparation: customer and subscription marked with the exact run, customer email null, neither object linked to a test clock. Temporary CloudFormation stack, Lambda, IAM role and exact S3 bundle removed and read back.
