@@ -555,4 +555,8 @@ Verktyget `scripts/quality/capacity-endurance-readback.mjs` läser både körled
 node scripts/quality/capacity-endurance-readback.mjs "$run_directory" "$charging_revision"
 ```
 
+När körledaren stoppar ett pågående Linux-prov ska den spara stopporsaken och använda `SIGUSR2` efter fasmarkören `CAPACITY_PHASE_START`. Med Docker `--init` och Node som direkt barn, till exempel via `exec node …`, går signalen till lastköraren. `docker kill --signal=USR2 "$container_id"` stoppar schemaläggningen och låter pågående arbete och PostgreSQL-avstämningen avslutas. Rapporten anger `INTERRUPTED` och exitkod 2 för det avbrutna provet. `SIGTERM` och `SIGINT` startar även det inbäddade PostgreSQL-paketets databasstopp och kan ge en tom rapport. En nödgräns före fasmarkören stoppar klustret direkt, eftersom lastfasen ännu inte har startat.
+
+Behåll de yttre minnesreserverna och den befintliga tidsgränsen på 300 sekunder från första stoppsignal. Om samma disponibla container fortfarande kör efter tidsgränsen skickar körledaren `SIGKILL`. Spara båda signalhändelserna, rårapporten och slutstatus på den kvarhållna värdvolymen. Rapporten beskriver en avbruten körning även om all antagen last gick att stämma av.
+
 En syntetisk godkänd rapport passerade verifieraren. En saknad telemetriobservation och ett fel i körledarens slutstatus avvisades separat. Körverktygets beslut gäller det koncentrerade lokala dygnsprovet.

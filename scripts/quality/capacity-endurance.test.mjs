@@ -286,6 +286,31 @@ test('finishing waits for a pending guard probe and checks again after readback'
   }
 });
 
+test('cooperative stop remains active through readback and is removed after cleanup', {
+  skip: process.platform === 'win32',
+}, async () => {
+  const before = process.listenerCount('SIGUSR2');
+  let probes = 0;
+  const guard = await enduranceStorageGuard('scratch', {
+    observeAfterAbort: true, filesystem: async () => {
+      probes += 1;
+      return { bsize: 1_048_576, bavail: 2_000 };
+    },
+  });
+  try {
+    assert.equal(process.listenerCount('SIGUSR2'), before + 1);
+    process.emit('SIGUSR2');
+    assert.equal(guard.signal.reason, 'INTERRUPTED');
+    process.emit('SIGUSR2');
+    assert.equal(process.listenerCount('SIGUSR2'), before + 1);
+    assert.equal((await guard.finish()).stopReason, 'INTERRUPTED');
+    assert.equal(probes, 2);
+    assert.equal(process.listenerCount('SIGUSR2'), before);
+  } finally {
+    guard.stop();
+  }
+});
+
 test('readback can update minimum storage after an endurance schedule stop', async () => {
   const mib = 1_048_576;
   const samples = [510, 495];

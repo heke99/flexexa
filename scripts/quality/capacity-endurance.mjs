@@ -95,10 +95,14 @@ export async function enduranceStorageGuard(path, {
   const interrupt = () => controller.abort('INTERRUPTED');
   process.once('SIGINT', interrupt);
   process.once('SIGTERM', interrupt);
+  // Embedded PostgreSQL also handles SIGINT and SIGTERM. A supervisor must
+  // use a separate signal so the database stays alive through readback.
+  if (process.platform !== 'win32') process.on('SIGUSR2', interrupt);
   function stop() {
     clearInterval(interval);
     process.removeListener('SIGINT', interrupt);
     process.removeListener('SIGTERM', interrupt);
+    if (process.platform !== 'win32') process.removeListener('SIGUSR2', interrupt);
     return { minimumFreeMiB, minimumObservedMiB: Number.isFinite(minimumObservedMiB) ? minimumObservedMiB : null,
       largestDropMiB, stopThresholdMiB: minimumFreeMiB + largestDropMiB, stopReason: controller.signal.reason ?? null };
   }
