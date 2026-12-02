@@ -163,8 +163,10 @@ try {
   const firstUser = 'cbba8cd9-d3ef-4e8d-a5af-6ecb87d9f9b9';
   const secondUser = 'f4181cf7-4a2a-47c6-85ee-35a29b18da53';
   const mapping = JSON.stringify({ [firstUser]: account, [secondUser]: otherAccount });
-  const pilot = await start('true', { VERCEL_ENV: 'production', FLEXEXA_CUSTOMER_PILOT_ACCOUNTS: mapping });
-  const scopedPreview = await start('true', { VERCEL_ENV: 'preview', FLEXEXA_CUSTOMER_PILOT_ACCOUNTS: mapping });
+  const pilot = await start('false', { VERCEL_ENV: 'production', FLEXEXA_CUSTOMER_PILOT_ENABLED: 'true',
+    FLEXEXA_CUSTOMER_PILOT_ACCOUNTS: mapping });
+  const scopedPreview = await start('false', { VERCEL_ENV: 'preview', FLEXEXA_CUSTOMER_PILOT_ENABLED: 'true',
+    FLEXEXA_CUSTOMER_PILOT_ACCOUNTS: mapping });
   const entries = [
     { id: account, name: 'First fixture', kind: 'personal', role: 'owner' },
     { id: otherAccount, name: 'Second fixture', kind: 'business', role: 'billing' },
