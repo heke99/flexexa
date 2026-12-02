@@ -10,6 +10,32 @@ const date = '2026-11-22T12:30:00.000Z';
 const validPrice = { amount_minor: 12345, currency: 'sEk' };
 const order = { id, created_at: date, quantity: 1 };
 
+test('production requires a valid account mapping and previews may opt into the same scope', () => {
+  const config = {
+    FLEXEXA_CUSTOMER_ACCOUNT_PREVIEW: 'true', FLEXEXA_CUSTOMER_SANDBOX_GLOBAL_LOGOUT: 'true',
+    FLEXEXA_CUSTOMER_AUTH_URL: 'https://auth.example.invalid',
+    FLEXEXA_CUSTOMER_AUTH_PUBLISHABLE_KEY: 'sb_publishable_fixture',
+    FLEXEXA_CUSTOMER_API_URL: 'https://rez0lwot3e.execute-api.eu-north-1.amazonaws.com',
+  };
+  const production = { ...config, VERCEL_ENV: 'production' };
+  assert.equal(inspectCustomerPreview({ VERCEL_ENV: 'production' }).state, 'disabled');
+  assert.equal(inspectCustomerPreview(production).state, 'invalid');
+  assert.equal(inspectCustomerPreview({ ...config, VERCEL_ENV: 'preview' }).config.pilotAccounts, null);
+  for (const raw of ['', 'bad', '{}', '[]', JSON.stringify({ [id]: 'unknown' }),
+    JSON.stringify({ [id]: id, [id.toUpperCase()]: id })]) {
+    assert.equal(inspectCustomerPreview({ ...production, FLEXEXA_CUSTOMER_PILOT_ACCOUNTS: raw }).state, 'invalid');
+  }
+  const account = '59f56920-ff24-4e66-b29a-0365f5a46f38';
+  const raw = JSON.stringify({ [id.toUpperCase()]: account.toUpperCase() });
+  for (const environment of ['production', 'preview']) {
+    const env = { ...config, VERCEL_ENV: environment, FLEXEXA_CUSTOMER_PILOT_ACCOUNTS: raw };
+    const result = inspectCustomerPreview(env);
+    assert.equal(result.state, 'enabled');
+    assert.deepEqual([...result.config.pilotAccounts], [[id, account]]);
+    assert.equal(customerSandboxGlobalLogoutEnabled(env), false);
+  }
+});
+
 test('global logout is locked to the exact Commerce sandbox in a configured preview', () => {
   const enabled = {
     VERCEL_ENV: 'preview', FLEXEXA_CUSTOMER_ACCOUNT_PREVIEW: 'true', FLEXEXA_CUSTOMER_SANDBOX_GLOBAL_LOGOUT: 'true',
@@ -74,7 +100,7 @@ test('account preview is consistently disabled, enabled or invalid without leaki
   assert.deepEqual(inspectCustomerPreview({ ...config, FLEXEXA_CUSTOMER_ACCOUNT_PREVIEW: 'false' }), { state: 'disabled' });
   assert.deepEqual(inspectCustomerPreview({ ...config, FLEXEXA_CUSTOMER_EMAIL_OTP_PREVIEW: 'true' }), {
     state: 'enabled', config: { authUrl: 'https://auth.example.test', apiUrl: 'https://api.example.test',
-      publishableKey: 'sb_publishable_fixture', emailOtpEnabled: true },
+      publishableKey: 'sb_publishable_fixture', emailOtpEnabled: true, pilotAccounts: null },
   });
   assert.deepEqual(inspectCustomerPreview({ FLEXEXA_CUSTOMER_ACCOUNT_PREVIEW: 'True' }), {
     state: 'invalid', issues: ['FLEXEXA_CUSTOMER_ACCOUNT_PREVIEW'],
