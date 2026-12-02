@@ -12,6 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const host = '127.0.0.1';
 const portal = 'https://ladda.flexexa.com/';
 const overview = '/app/konto/oversikt';
+const loginHelp = '/app/konto/hjalp';
 const publishableKey = 'sb_publishable_local_browser_fixture';
 const password = 'fixture-only-customer-password';
 const incorrectCode = '135790';
@@ -28,14 +29,22 @@ const verifyPath = `/auth/v1/factors/${verifiedFactor.id}/verify`;
 const personal = { id: '11111111-1111-4111-8111-111111111111', kind: 'personal', name: 'Konto Grön', role: 'owner' };
 const company = { id: '33333333-3333-4333-8333-333333333333', kind: 'business', name: 'Konto Guld', role: 'owner' };
 const otherCompany = { id: '22222222-2222-4222-8222-222222222222', kind: 'business', name: 'Konto Blå', role: 'billing' };
+const createdPersonalId = '99999999-9999-4999-8999-111111111111';
 const accounts = {
   first: [personal, company],
   second: [otherCompany],
 };
 const userIds = { first: randomUUID(), second: randomUUID() };
 const productPath = ({ id }) => `/v1/accounts/${id}/product-access`;
+const privacyCalls = [];
+let denyPrivacySession = false;
+const privacyReference = '33333333-4444-4555-8666-777777777777';
 const privateOrder = '77777777-7777-4777-8777-777777777777';
 const companyOrder = '88888888-8888-4888-8888-888888888888';
+const personalSession = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
+const companySession = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb';
+const oldestCompanySession = 'cccccccc-3333-4333-8333-cccccccccccc';
+const companySessionCursor = 'fixture_company_session_cursor';
 const vehicleCursor = 'eyJ4IjoxfQ';
 const grant = (product_key, enabled, status = 'active') => ({ product_key, status, version: 4, enabled, expires_at: null });
 const productAccess = new Map([
@@ -101,6 +110,17 @@ const nextProductReply = new Map();
 const signingKey = randomBytes(32);
 let fixture;
 let heldOrderReply;
+let heldProductWrite;
+let heldSessionReply;
+let rejectVehicleContinuation = false;
+const vehicleContinuations = [];
+const accountsWithoutSessions = new Set();
+let companySessionPagination = false;
+let rejectSessionContinuation = false;
+let loseAccountCreationReply = false;
+let heldAccountCreationReply;
+let heldCreatedAccountList;
+let privateOrderState = 'pending';
 let startURL;
 let upstream;
 let secondHasTotp = false;
@@ -217,22 +237,92 @@ try {
         return reply(403, { error: 'MFA_REQUIRED' });
       }
       if (url.pathname === '/v1/accounts' && req.method === 'GET' && !url.search) {
+        if (actor === 'second' && heldCreatedAccountList) await heldCreatedAccountList;
         return reply(200, { items: accounts[actor] });
+      }
+      if (url.pathname === '/v1/accounts' && req.method === 'POST' && !url.search) {
+        const { name, ...extra } = await requestBody(req);
+        if (actor !== 'second' || name !== 'Mitt nya privatkonto' || Object.keys(extra).length || req.headers.origin || req.headers.cookie) {
+          return reply(400, { error: 'INVALID_INPUT' });
+        }
+        const existing = accounts.second.find(item => item.kind === 'personal');
+        const created = existing ?? { id: createdPersonalId, name, kind: 'personal', role: 'owner' };
+        if (!existing) accounts.second = [created, ...accounts.second];
+        if (loseAccountCreationReply) { loseAccountCreationReply = false; return reply(503, { error: 'UNAVAILABLE' }); }
+        if (heldAccountCreationReply) await heldAccountCreationReply;
+        return reply(201, { id: created.id, kind: created.kind, name: created.name });
+      }
+      if (url.pathname === `/v1/accounts/${personal.id}/privacy-requests` && req.method === 'POST') {
+        const input = await requestBody(req);
+        if (actor !== 'first') return reply(403, { error: 'FORBIDDEN' });
+        if (input.kind !== 'access' || !req.headers['idempotency-key'] || req.headers.origin || req.headers.cookie) {
+          return reply(400, { error: 'INVALID_INPUT' });
+        }
+        if (denyPrivacySession) return reply(401, { error: 'SESSION_REVOKED' });
+        privacyCalls.push(req.headers['idempotency-key']);
+        if (privacyCalls.length === 1) return reply(503, { error: 'UNAVAILABLE' });
+        return reply(201, { status: 'received', kind: 'access', reference: privacyReference });
+      }
+      if (url.pathname === `/v1/accounts/${personal.id}/personal-data-export` && req.method === 'POST') {
+        const input = await requestBody(req);
+        if (actor !== 'first' || Object.keys(input).length || req.headers.origin || req.headers.cookie) {
+          return reply(403, { error: 'FORBIDDEN' });
+        }
+        return reply(200, { version: 1, generatedAt: '2026-11-21T10:00:00.000Z',
+          account: { id: personal.id, name: personal.name, kind: personal.kind, createdAt: '2026-11-20T10:00:00.000Z' },
+          profile: { email: user.email } });
       }
       const orderAccount = /^\/v1\/accounts\/([^/]+)\/orders$/.exec(url.pathname)?.[1];
       if (orderAccount && req.method === 'GET' && url.search === '?limit=10') {
         if (!accounts[actor].some(({ id, role }) => id === orderAccount && role !== 'driver')) return reply(403, { error: 'FORBIDDEN' });
         if (orderAccount === personal.id && heldOrderReply) await heldOrderReply;
         const order = orderAccount === personal.id
-          ? { id: privateOrder, state: 'pending', checkout_url: 'https://checkout.invalid/private-only' }
+          ? { id: privateOrder, state: privateOrderState, checkout_url: 'https://checkout.invalid/private-only' }
           : { id: companyOrder, state: 'paid', quantity: 1, agreement: { amount_minor: 12345, currency: 'sek', email: 'fixture-only@example.test' } };
         return reply(200, { items: [{ ...order, created_at: '2026-11-21T10:00:00Z' }], nextCursor: null });
+      }
+      const sessionPath = /^\/v1\/accounts\/([^/]+)\/sessions(?:\/([^/]+))?$/.exec(url.pathname);
+      if (sessionPath && req.method === 'GET') {
+        const [, accountId, sessionId] = sessionPath;
+        if (!accounts[actor].some(({ id }) => id === accountId)) return reply(403, { error: 'FORBIDDEN' });
+        const id = accountId === personal.id ? personalSession : companySession;
+        const session = { id, status: accountId === personal.id ? 'uncertain' : 'completed',
+          created_at: '2026-11-21T10:00:00Z', updated_at: '2026-11-21T11:00:00Z',
+          provider_session_id: 'never-show-fixture-provider-session' };
+        if (!sessionId && accountId === company.id && companySessionPagination) {
+          if (url.search === '?limit=10') {
+            const earlier = Array.from({ length: 9 }, (_, i) => ({ ...session,
+              id: `dddddddd-4444-4444-8444-${String(i).padStart(12, '0')}`,
+              created_at: '2026-11-20T10:00:00Z', updated_at: '2026-11-20T11:00:00Z',
+            }));
+            return reply(200, { items: [session, ...earlier], nextCursor: companySessionCursor });
+          }
+          if (url.search === `?limit=10&after=${companySessionCursor}`) {
+            if (rejectSessionContinuation) return reply(503, { error: 'TEMPORARY_FIXTURE_FAILURE' });
+            return reply(200, { items: [{ ...session, id: oldestCompanySession,
+              created_at: '2026-11-19T10:00:00Z', updated_at: '2026-11-19T11:00:00Z' }], nextCursor: null });
+          }
+          return reply(400, { error: 'INVALID_CURSOR' });
+        }
+        if (!sessionId && url.search === '?limit=10') {
+          return reply(200, { items: accountsWithoutSessions.has(accountId) ? [] : [session], nextCursor: null });
+        }
+        if (sessionId !== id || url.search) return reply(404, { error: 'NOT_FOUND' });
+        if (id === personalSession && heldSessionReply) await heldSessionReply;
+        return reply(200, session);
       }
       const vehicleAccount = /^\/v1\/accounts\/([^/]+)\/vehicles$/.exec(url.pathname)?.[1];
       if (vehicleAccount && req.method === 'GET' && url.searchParams.get('limit') === '25') {
         if (!accounts[actor].some(({ id }) => id === vehicleAccount)) return reply(403, { error: 'FORBIDDEN' });
         const next = url.searchParams.get('after');
         if (next !== null && next !== vehicleCursor) return reply(400, { error: 'INVALID_CURSOR' });
+        if (next) {
+          vehicleContinuations.push(next);
+          if (rejectVehicleContinuation) {
+            rejectVehicleContinuation = false;
+            return reply(503, { error: 'UNAVAILABLE' });
+          }
+        }
         const items = next ? [{ id: '99999999-9999-4999-8999-999999999999', country: 'SE', plate: 'FLE 246', verified_at: null }]
           : Array.from({ length: 25 }, (_, index) => ({ id: `aaaaaaaa-aaaa-4aaa-8aaa-${String(index).padStart(12, '0')}`,
             country: 'SE', plate: index ? `EXA ${100 + index}` : 'FLE 123', verified_at: '2026-11-20T10:00:00.000Z' }));
@@ -249,6 +339,7 @@ try {
         if (!requests.some(({ product_key }) => product_key === input.productKey)) {
           requests.push({ product_key: input.productKey, requested_at: '2026-11-22T10:00:00Z' });
         }
+        if (heldProductWrite) await heldProductWrite;
         return reply(202, { requested: true, productKey: input.productKey });
       }
       if (productAccount && req.method === 'GET' && !url.search) {
@@ -271,12 +362,17 @@ try {
   upstream = `https://${host}:${fixture.address().port}`;
   const [enabledPort, disabledPort, passwordOnlyPort, driverPort] = await Promise.all(Array.from({ length: 4 }, portAvailable));
   const nextBin = resolve('node_modules/next/dist/bin/next');
+  const nextEnv = (enabled, emailOtp = false) => ({
+    ...process.env, NODE_ENV: 'production', NODE_EXTRA_CA_CERTS: certificatePath,
+    FLEXEXA_CUSTOMER_ACCOUNT_PREVIEW: String(enabled), FLEXEXA_CUSTOMER_AUTH_URL: upstream,
+    FLEXEXA_CUSTOMER_EMAIL_OTP_PREVIEW: String(emailOtp),
+    FLEXEXA_CUSTOMER_AUTH_PUBLISHABLE_KEY: publishableKey, FLEXEXA_CUSTOMER_API_URL: upstream,
+  });
+  // Next compiles the Auth origin into the production response headers at build time.
+  execFileSync(process.execPath, [nextBin, 'build'], { env: nextEnv(true, true), stdio: 'inherit' });
   const launchNext = (port, enabled, emailOtp = false) => {
     const nextAlive = launch(process.execPath, [nextBin, 'start', '--hostname', host, '--port', String(port)], {
-      env: { ...process.env, NODE_ENV: 'production', NODE_EXTRA_CA_CERTS: certificatePath,
-        FLEXEXA_CUSTOMER_ACCOUNT_PREVIEW: String(enabled), FLEXEXA_CUSTOMER_AUTH_URL: upstream,
-        FLEXEXA_CUSTOMER_EMAIL_OTP_PREVIEW: String(emailOtp),
-        FLEXEXA_CUSTOMER_AUTH_PUBLISHABLE_KEY: publishableKey, FLEXEXA_CUSTOMER_API_URL: upstream },
+      env: nextEnv(enabled, emailOtp),
     });
     const base = `http://${host}:${port}`;
     return pending(async () => {
@@ -290,6 +386,10 @@ try {
   };
   startURL = await launchNext(enabledPort, true, true);
   const enabledNext = childProcesses.at(-1);
+  const previewHeaders = await request(startURL + overview);
+  assert.equal(previewHeaders.headers.get('content-security-policy')?.split('; ').find(part => part.startsWith('connect-src ')),
+    `connect-src 'self' ${upstream}`);
+  await previewHeaders.body?.cancel();
   const disabled = await launchNext(disabledPort, false);
   const passwordOnly = await launchNext(passwordOnlyPort, true);
   const passwordOnlyPage = await request(passwordOnly + overview);
@@ -297,6 +397,15 @@ try {
   const passwordOnlyHtml = await passwordOnlyPage.text();
   assert.match(passwordOnlyHtml, /Lösenord/);
   assert.doesNotMatch(passwordOnlyHtml, /Logga in med e-postkod/);
+  for (const base of [passwordOnly, disabled]) {
+    const help = await request(base + loginHelp + '?next=https%3A%2F%2Foutside.invalid');
+    assert.equal(help.status, 200);
+    const html = await help.text();
+    assert.match(html, /Kontaktuppgifter/);
+    assert.doesNotMatch(html, /Logga in med e-postkod|href="https:\/\/outside\.invalid/);
+  }
+  const unavailableEmailMode = await request(passwordOnly + overview + '?inloggning=epostkod');
+  assert.match(await unavailableEmailMode.text(), /Lösenord/);
   const hostileQuery = '?next=https%3A%2F%2Foutside.invalid&code=ignored-fixture';
   assertPortalRedirect(await request(disabled + '/app/konto' + hostileQuery), portal);
   assertPortalRedirect(await request(disabled + overview + hostileQuery), portal);
@@ -329,6 +438,7 @@ try {
   const browser = await webdriver('/session', { capabilities: { alwaysMatch: {
     browserName: 'chrome', 'goog:chromeOptions': {
       ...(process.env.CHROME_BINARY ? { binary: process.env.CHROME_BINARY } : {}),
+      prefs: { 'download.default_directory': scratch, 'download.prompt_for_download': false },
       args: ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking', `--ignore-certificate-errors-spki-list=${certPin}`],
     }, timeouts: { pageLoad: 15000, script: 5000, implicit: 0 },
   } } });
@@ -336,6 +446,12 @@ try {
   const browserCommand = (path, body) => webdriver(session + path, body);
   const execute = (script, ...args) => browserCommand('/execute/sync', { script, args });
   const text = () => execute('return document.body.innerText;');
+  await browserCommand('/goog/cdp/execute', {
+    cmd: 'Browser.setDownloadBehavior', params: { behavior: 'allow', downloadPath: scratch },
+  });
+  const foregroundAccountPage = async () => {
+    assert.equal(await execute("document.dispatchEvent(new Event('visibilitychange')); return document.visibilityState;"), 'visible');
+  };
   const viewport = (width, height, mobile) => browserCommand('/goog/cdp/execute', {
     cmd: 'Emulation.setDeviceMetricsOverride', params: { width, height, deviceScaleFactor: 1, mobile },
   });
@@ -354,6 +470,11 @@ try {
     if (keyboard) await browserCommand(`/element/${element[elementKey]}/value`, { text: '\uE007' });
     else await browserCommand(`/element/${element[elementKey]}/click`, {});
   };
+  const clickHelpLink = async label => {
+    const element = await execute('return [...document.querySelectorAll("main a")].find(link => link.textContent.trim() === arguments[0]);', label);
+    assert.ok(element?.[elementKey], `Missing help link ${label}`);
+    await browserCommand(`/element/${element[elementKey]}/value`, { text: '\uE007' });
+  };
   const assertFallback = async () => {
     const fallback = await execute('return [...document.links].find(link => link.innerText.trim() === "Öppna kundportalen")?.href;');
     assert.equal(fallback, portal, 'The account overview must expose the fixed portal fallback');
@@ -366,7 +487,8 @@ try {
   };
   const assertNoStorage = async () => {
     const persisted = await execute('return JSON.stringify({local: {...localStorage}, session: {...sessionStorage}, cookies: document.cookie});');
-    for (const token of [...issued.keys(), 'fixture-refresh-', password, incorrectCode, validCode, validEmailCode,
+    for (const token of [...issued.keys(), 'fixture-refresh-', password, incorrectCode, validCode, validEmailCode, privateOrder, companyOrder,
+      personalSession, companySession,
       'first@example.test', 'second@example.test', ...Object.values(accounts).flatMap(entries => entries.flatMap(({ id, name }) => [id, name]))]) {
       assert.ok(!persisted.includes(token), 'Browser persistence contains credentials or an account record');
     }
@@ -405,11 +527,45 @@ try {
   await clickButton('Endast nödvändiga');
   await pending(async () => /Logga in/.test(await text()));
   await assertFallback();
+  await clickHelpLink('Hjälp med inloggning');
+  await pending(async () => await browserCommand('/url') === startURL + loginHelp);
+  assert.equal(await execute('return document.querySelector("main h1").textContent.trim();'), 'Hjälp med inloggning');
+  assert.deepEqual(await execute('return [...document.querySelectorAll("main a")].map(link => link.getAttribute("href"));'),
+    [`${overview}?inloggning=epostkod`, '/kontakt', overview]);
+  await clickHelpLink('Logga in med e-postkod');
+  await pending(async () => (await text()).includes('Skicka kod'));
+  assert.equal(await execute('return document.querySelector("#account-otp-email").value;'), '');
+  assert.equal(otpRequests, 0, 'Opening account help and choosing email code must not send a code');
+  await clickButton('Avbryt');
+  await pending(async () => (await text()).includes('Lösenord'));
+  verified.push('keyboard account help keeps the same environment, with OTP off and on and no automatic credential request');
   await login('first');
   await pending(async () => /Mina konton[\s\S]*Konto Grön/.test(await text()));
   assert.match(await text(), /Konto Grön · Privat · Ägare/);
+  assert.doesNotMatch(await text(), /Skapa privatkonto/);
   assert.doesNotMatch(await text(), /Konto Blå/);
   assert.equal(await execute('return document.querySelector("main h2")?.textContent?.trim();'), 'Mina konton');
+  await clickButton('Skicka begäran');
+  await pending(async () => (await text()).includes('Åtgärden kunde inte genomföras. Försök igen.'));
+  const firstLoginAccountReads = () => calls.filter(({ path, actor }) => path === '/v1/accounts' && actor === 'first').length;
+  const beforePrivacyRefresh = firstLoginAccountReads();
+  await foregroundAccountPage();
+  await pending(() => firstLoginAccountReads() === beforePrivacyRefresh + 1);
+  await pending(async () => (await text()).includes('Mina personuppgifter'));
+  await clickButton('Skicka begäran');
+  await pending(async () => (await text()).includes(privacyReference));
+  assert.equal(privacyCalls.length, 2);
+  assert.equal(privacyCalls[0], privacyCalls[1], 'A privacy retry needs the same idempotency key');
+  await clickButton('Ladda ned kontouppgifter');
+  const readExport = () => readFile(join(scratch, 'flexexa-kontouppgifter.json'), 'utf8').catch(error => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  await pending(readExport);
+  const exported = JSON.parse(await readExport());
+  assert.equal(exported.account.id, personal.id);
+  assert.equal(exported.profile.email, 'first@example.test');
+  verified.push('signed-in personal profile download and privacy reference with idempotent retry');
   const delayedProduct = Promise.withResolvers();
   nextProductReply.set(personal.id, delayedProduct.promise);
   try {
@@ -437,11 +593,14 @@ try {
 
   await viewport(390, 844, true);
   await login('second');
-  await pending(async () => (await text()).includes('Fortsätt i kundportalen för att bekräfta din inloggning.'));
+  await pending(async () => (await text()).includes('Inloggningen behöver bekräftas. Se Hjälp med inloggning för dina alternativ.'));
   assert.doesNotMatch(await text(), /Konto Grön|Konto Blå/);
   await assertFallback();
   await assertNoStorage();
   assert.ok(!calls.some(({ path }) => path.startsWith('/auth/v1/factors/')), 'Unsupported MFA never creates a challenge');
+  await clickHelpLink('Hjälp med inloggning');
+  await pending(async () => await browserCommand('/url') === startURL + loginHelp);
+  assert.equal(await execute('return [...document.querySelectorAll("main a")].find(link => link.textContent.trim() === "Kontaktuppgifter")?.getAttribute("href");'), '/kontakt');
   secondHasTotp = true;
   await browserCommand('/url', { url: startURL + overview });
   await pending(async () => /Logga in/.test(await text()));
@@ -495,7 +654,12 @@ try {
   await pending(async () => /Logga in/.test(await text()) && !/Konto Blå/.test(await text()));
   assert.doesNotMatch(await productView(), /Konto Blå|Laddabonnemang|Energioptimering/);
   assert.deepEqual(businessCalls().map(({ method, path, actor, assurance }) => [method, path, actor, assurance]), [
-    ['GET', '/v1/accounts', 'first', 'aal1'], ['GET', productPath(personal), 'first', 'aal1'], ['GET', productPath(company), 'first', 'aal1'],
+    ['GET', '/v1/accounts', 'first', 'aal1'],
+    ['POST', `/v1/accounts/${personal.id}/privacy-requests`, 'first', 'aal1'],
+    ['GET', '/v1/accounts', 'first', 'aal1'],
+    ['POST', `/v1/accounts/${personal.id}/privacy-requests`, 'first', 'aal1'],
+    ['POST', `/v1/accounts/${personal.id}/personal-data-export`, 'first', 'aal1'],
+    ['GET', productPath(personal), 'first', 'aal1'], ['GET', productPath(company), 'first', 'aal1'],
     ['GET', productPath(personal), 'first', 'aal1'], ['GET', '/v1/accounts', 'second', 'aal1'], ['GET', '/v1/accounts', 'second', 'aal1'],
     ['GET', '/v1/accounts', 'second', 'aal1'], ['GET', '/v1/accounts', 'second', 'aal2'],
     ['GET', productPath(otherCompany), 'second', 'aal2'], ['GET', productPath(otherCompany), 'second', 'aal2'],
@@ -518,18 +682,131 @@ try {
     delayedOrders.resolve();
     heldOrderReply = null;
   }
+  rejectVehicleContinuation = true;
+  await clickButton('Visa fler fordon');
+  await pending(async () => (await text()).includes('Fordonen kunde inte hämtas.'));
+  assert.match(await text(), /FLE 123/, 'A failed continuation must leave the verified first page visible');
+  assert.deepEqual(vehicleContinuations, [vehicleCursor]);
   await clickButton('Visa fler fordon');
   await pending(async () => (await text()).includes('FLE 246'));
+  assert.deepEqual(vehicleContinuations, [vehicleCursor, vehicleCursor], 'Retry must use the same cursor');
   assert.match(await text(), /FLE 123/);
   assert.doesNotMatch(await text(), new RegExp(privateOrder));
   await clickButton(`Visa beställningar för ${company.name}`);
   await pending(async () => (await text()).includes(companyOrder));
   assert.match(await text(), /Betald.*123,45/);
   assert.doesNotMatch(await text(), /FLE 123|checkout\.invalid|fixture-only@example\.test/);
+  const orderContinuation = () => execute(`const link = [...document.querySelectorAll('#account-orders a')]
+    .find(element => element.textContent.trim() === 'Öppna beställningen i kundportalen');
+    return link ? { href: link.href, referrerPolicy: link.referrerPolicy,
+      reference: document.getElementById(link.getAttribute('aria-describedby'))?.textContent } : null;`);
+  assert.equal(await orderContinuation(), null);
   await clickButton(`Visa beställningar för ${personal.name}`);
   await pending(async () => (await text()).includes(privateOrder));
   assert.match(await text(), /Väntar på betalning/);
   assert.doesNotMatch(await text(), new RegExp(`${companyOrder}|checkout\\.invalid`));
+  assert.deepEqual(await orderContinuation(), { href: `${portal}bestallningar?order=${privateOrder}`,
+    referrerPolicy: 'no-referrer', reference: `Referens ${privateOrder}` });
+  const delayedRefresh = Promise.withResolvers();
+  heldOrderReply = delayedRefresh.promise;
+  try {
+    privateOrderState = 'paid';
+    await clickButton('Uppdatera beställningar', true);
+    await pending(async () => (await text()).includes('Hämtar beställningar'));
+    assert.equal(await orderContinuation(), null);
+    assert.equal(await execute('return document.activeElement.textContent.trim();'), 'Uppdatera beställningar');
+  } finally {
+    delayedRefresh.resolve();
+    heldOrderReply = null;
+  }
+  await pending(async () => /Betald[\s\S]*Referens 77777777/.test(await text()));
+  assert.equal(await orderContinuation(), null);
+  verified.push('private order continuation and keyboard refresh of backend-confirmed payment status');
+  const membershipsBeforeDenial = accounts.first;
+  const accountReadCount = () => businessCalls().filter(({ path, actor }) => path === '/v1/accounts' && actor === 'first').length;
+  try {
+    const beforeRoleChange = accountReadCount();
+    accounts.first = [personal, { ...company, role: 'driver' }];
+    await clickButton(`Visa beställningar för ${company.name}`);
+    await pending(async () => (await text()).includes(`${company.name} · Företag · Förare`));
+    assert.equal(accountReadCount(), beforeRoleChange + 1);
+    assert.equal(await execute('return document.activeElement.textContent.trim();'), 'Mina konton');
+    assert.doesNotMatch(await text(), new RegExp(`Visa beställningar för ${company.name}|${privateOrder}|${companyOrder}`));
+    const beforeRemoval = accountReadCount();
+    accounts.first = [personal];
+    await clickButton(`Visa fordon för ${company.name}`);
+    await pending(async () => (await text()).includes('Kontolistan har hämtats på nytt.') && !(await text()).includes(company.name));
+    assert.equal(accountReadCount(), beforeRemoval + 1);
+    assert.doesNotMatch(await text(), /FLE 123|FLE 246/);
+  } finally {
+    accounts.first = membershipsBeforeDenial;
+  }
+  verified.push('denied account reads immediately revalidate role and membership');
+  await clickButton('Uppdatera');
+  await pending(async () => (await text()).includes(company.name));
+  await clickButton(`Visa laddningar för ${personal.name}`, true);
+  await pending(async () => (await text()).includes(personalSession));
+  assert.match(await text(), /Status behöver stämmas av/);
+  const delayedSession = Promise.withResolvers();
+  heldSessionReply = delayedSession.promise;
+  try {
+    await clickButton('Visa laddning', true);
+    await pending(() => businessCalls().some(({ path }) => path.endsWith(`/sessions/${personalSession}`)));
+    await clickButton(`Visa laddningar för ${company.name}`);
+    await pending(async () => (await text()).includes(companySession));
+  } finally {
+    delayedSession.resolve();
+    heldSessionReply = null;
+  }
+  await clickButton('Visa laddning', true);
+  await pending(async () => /Laddningsdetaljer[\s\S]*Senast uppdaterad/.test(await text()));
+  assert.equal(await execute('return document.activeElement.textContent.trim();'), 'Laddningsdetaljer');
+  assert.match(await text(), /Avslutad/);
+  assert.doesNotMatch(await text(), new RegExp(`${personalSession}|never-show-fixture-provider-session|Stoppa laddning`));
+  await clickButton('Tillbaka till senaste laddningar');
+  await pending(async () => /Senaste laddningar/.test(await text()) && (await text()).includes(companySession));
+  await assertNoStorage();
+  verified.push('account-scoped recent charging and details, keyboard access and stale cross-account replies discarded');
+
+  companySessionPagination = true;
+  try {
+    await clickButton('Uppdatera laddningar', true);
+    await pending(async () => (await text()).includes('Visa äldre laddningar'));
+    rejectSessionContinuation = true;
+    await clickButton('Visa äldre laddningar', true);
+    await pending(async () => (await text()).includes('Laddningarna kunde inte hämtas.'));
+    assert.match(await text(), new RegExp(companySession));
+    assert.doesNotMatch(await text(), new RegExp(oldestCompanySession));
+    rejectSessionContinuation = false;
+    await clickButton('Visa äldre laddningar', true);
+    await pending(async () => (await text()).includes(oldestCompanySession));
+    assert.match(await text(), new RegExp(companySession));
+    assert.doesNotMatch(await text(), /Visa äldre laddningar|never-show-fixture-provider-session/);
+  } finally {
+    companySessionPagination = false;
+    rejectSessionContinuation = false;
+  }
+  verified.push('session history continuation, retry preserving first page, and terminal page');
+
+  try {
+    accountsWithoutSessions.add(company.id);
+    await clickButton('Uppdatera laddningar', true);
+    await pending(async () => (await text()).includes('Det finns inga laddningar att visa på kontot.'));
+    assert.doesNotMatch(await text(), new RegExp(`${personalSession}|${companySession}`));
+    accountsWithoutSessions.delete(company.id);
+    await clickButton('Uppdatera laddningar', true);
+    await pending(async () => (await text()).includes(companySession));
+    const beforeSessionRoleRevoked = accountReadCount();
+    accounts.first = [personal];
+    await clickButton('Uppdatera laddningar', true);
+    await pending(async () => (await text()).includes('Kontolistan har hämtats på nytt.') && !(await text()).includes(company.name));
+    assert.equal(accountReadCount(), beforeSessionRoleRevoked + 1);
+    assert.doesNotMatch(await text(), new RegExp(`Senaste laddningar|Laddningsdetaljer|${personalSession}|${companySession}`));
+  } finally {
+    accountsWithoutSessions.delete(company.id);
+    accounts.first = membershipsBeforeDenial;
+  }
+  verified.push('mobile charging history empty state and immediate clearing after Commerce denies a removed membership');
   await clickButton('Logga ut');
   await pending(async () => /Logga in/.test(await text()) && !(await text()).includes(personal.name));
   await assertNoStorage();
@@ -606,14 +883,55 @@ try {
   productAccess.get(company.id).requests.length = 0;
   await productsFor(company);
   await assertProductView(company, 'Ingen åtkomst', 'Aktiv');
-  await clickButton('Begär åtkomst till Laddabonnemang', true);
+  const productWrite = Promise.withResolvers();
+  const productConfirmation = Promise.withResolvers();
+  heldProductWrite = productWrite.promise;
+  nextProductReply.set(company.id, productConfirmation.promise);
+  try {
+    await clickButton('Begär åtkomst till Laddabonnemang', true);
+    await pending(() => productAccess.get(company.id).requests.length === 1);
+    assert.match(await productView(), /Skickar begäran/);
+    await foregroundAccountPage();
+    assert.match(await productView(), /Skickar begäran/, 'Foreground must preserve the pending product request with a committed upstream write');
+    productWrite.resolve();
+    await pending(() => !nextProductReply.has(company.id));
+    await foregroundAccountPage();
+    assert.match(await productView(), /Skickar begäran/, 'Foreground must preserve the confirming product read');
+  } finally {
+    productWrite.resolve();
+    productConfirmation.resolve(false);
+    heldProductWrite = undefined;
+    nextProductReply.delete(company.id);
+  }
   await assertProductView(company, 'Begärd', 'Aktiv');
-  assert.equal(await execute('return document.activeElement.id;'), 'account-products-title');
+  assert.equal(await execute('return document.activeElement.textContent.trim();'), 'Mina konton');
   assert.ok(!(await productView()).includes('Begär åtkomst till Laddabonnemang'));
   assert.deepEqual(businessCalls().slice(requestStart).map(({ method, path, actor }) => [method, path, actor]), [
     ['GET', productPath(company), 'first'], ['POST', productPath(company), 'first'], ['GET', productPath(company), 'first'],
+    ['GET', '/v1/accounts', 'first'],
   ]);
-  verified.push('owner submits a product request and sees the backend-confirmed pending state');
+
+  productAccess.get(company.id).requests.length = 0;
+  await productsFor(company);
+  await assertProductView(company, 'Ingen åtkomst', 'Aktiv');
+  const originalMemberships = accounts.first;
+  const writeBeforeRoleChange = Promise.withResolvers();
+  heldProductWrite = writeBeforeRoleChange.promise;
+  try {
+    await clickButton('Begär åtkomst till Laddabonnemang', true);
+    await pending(() => productAccess.get(company.id).requests.length === 1);
+    accounts.first = [personal, { ...company, role: 'driver' }];
+    await foregroundAccountPage();
+    writeBeforeRoleChange.resolve();
+    await pending(async () => (await text()).includes(`${company.name} · Företag · Förare`));
+    assert.equal(await productView(), '');
+    assert.match(await text(), /Din åtkomst till kontot har ändrats/);
+  } finally {
+    accounts.first = originalMemberships;
+    writeBeforeRoleChange.resolve();
+    heldProductWrite = undefined;
+  }
+  verified.push('foreground retains product request confirmation and enforces refreshed account role');
   await clickButton('Logga ut');
   await pending(async () => /Logga in/.test(await text()) && !/Konto Grön/.test(await text()));
   await pending(() => calls.filter(({ path, actor, signInMethod, scope }) =>
@@ -699,6 +1017,58 @@ try {
   assert.deepEqual(await cacheNames(), []);
   await assertNoStorage();
   verified.push('public offline fallback, no stored or queued account traffic, and a fresh identity after reconnect');
+
+  await pending(async () => (await text()).includes('Skapa privatkonto'));
+  const writesBeforeCreation = businessCalls().filter(({ method }) => method === 'POST').length;
+  loseAccountCreationReply = true;
+  await enter('Kontonamn', 'Mitt nya privatkonto');
+  await clickButton('Skapa privatkonto', true);
+  await pending(async () => (await text()).includes('Privatkontot kunde inte bekräftas.'));
+  assert.doesNotMatch(await text(), /Ditt privatkonto är klart\./);
+
+  const accountCreationWrites = () => businessCalls().filter(({ method, path }) => method === 'POST' && path === '/v1/accounts').length;
+  const createdAccountReads = () => businessCalls().filter(({ method, path, actor }) =>
+    method === 'GET' && path === '/v1/accounts' && actor === 'second').length;
+  const writesBeforeRetry = accountCreationWrites();
+  const readsBeforeRetry = createdAccountReads();
+  const creation = Promise.withResolvers();
+  const confirmation = Promise.withResolvers();
+  heldAccountCreationReply = creation.promise;
+  heldCreatedAccountList = confirmation.promise;
+  try {
+    await clickButton('Skapa privatkonto', true);
+    await pending(() => accountCreationWrites() === writesBeforeRetry + 1);
+    await foregroundAccountPage();
+    assert.match(await text(), /Skapar privatkonto/);
+    creation.resolve();
+    await pending(() => createdAccountReads() === readsBeforeRetry + 1);
+    await foregroundAccountPage();
+  } finally {
+    creation.resolve();
+    confirmation.resolve();
+    heldAccountCreationReply = undefined;
+    heldCreatedAccountList = undefined;
+  }
+  await pending(async () => (await text()).includes('Ditt privatkonto är klart.'));
+  assert.equal(createdAccountReads(), readsBeforeRetry + 1, 'Foreground refresh must not replace the creation confirmation');
+  assert.match(await text(), /Mitt nya privatkonto · Privat · Ägare/);
+  assert.match(await text(), /Konto Blå · Företag · Ekonomi/);
+  assert.doesNotMatch(await text(), /Skapa privatkonto|Konto Grön|Konto Guld/);
+  assert.equal(businessCalls().filter(({ method }) => method === 'POST').length, writesBeforeCreation + 2);
+  assert.equal(accounts.second.filter(item => item.id === createdPersonalId).length, 1);
+  await foregroundAccountPage();
+  await pending(() => createdAccountReads() === readsBeforeRetry + 2);
+  await pending(async () => (await text()).includes('Mitt nya privatkonto · Privat · Ägare'));
+  await assertNoStorage();
+  verified.push('keyboard personal account setup, safe retry, and membership confirmation across foreground refresh');
+  await clickButton('Logga ut');
+  await pending(async () => (await text()).includes('Lösenord'));
+  await login('first');
+  await pending(async () => (await text()).includes('Mina personuppgifter'));
+  denyPrivacySession = true;
+  await clickButton('Skicka begäran');
+  await pending(async () => (await text()).includes('Lösenord') && !(await text()).includes('Konto Grön'));
+  verified.push('privacy session revocation clears the active account and shows sign-in');
   console.log(JSON.stringify({ gate: 'web-customer-account-browser', status: 'passed', browser: browser.capabilities.browserVersion, checks: verified }));
 } finally {
   if (session) {
