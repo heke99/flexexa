@@ -398,12 +398,45 @@
     "note": "The recently verified personal owner can obtain a scoped and audited account export. A complete data subject export remains open."
   },
   {
+    "point_id": "S21-c254e1eee63d8bff-1",
+    "status": "partial",
+    "evidence_ids": [
+      "local-integrated-web-regressions-2026-12-02"
+    ],
+    "note": "The personal privacy request retries with the same idempotency key after a lost response and foreground refresh. Other write routes and end-to-end correlation remain to be assessed."
+  },
+  {
+    "point_id": "S67-344d47c05b5051d1-1",
+    "status": "partial",
+    "evidence_ids": [
+      "local-integrated-web-regressions-2026-12-02"
+    ],
+    "note": "The account-scoped charging history and vehicle list are exercised through the local web APIs. API-wide pagination acceptance remains open."
+  },
+  {
+    "point_id": "S67-a47dd1e9f0d82c0c-1",
+    "status": "partial",
+    "evidence_ids": [
+      "local-integrated-web-regressions-2026-12-02"
+    ],
+    "note": "The local vehicle API rejects a repeated continuation cursor and the charging history handles continuation, retry and terminal pages. Large-set behavior and route coverage remain open."
+  },
+  {
+    "point_id": "S67-26f9956ece2a6af1-1",
+    "status": "partial",
+    "evidence_ids": [
+      "local-integrated-web-regressions-2026-12-02"
+    ],
+    "note": "The built customer portal retains the idempotency key for the same privacy request throughout a foreground refresh. The broader API contract requires more evidence."
+  },
+  {
     "point_id": "S82-7028dc25b846e0a1-1",
     "status": "partial",
     "evidence_ids": [
-      "local-privacy-charging-2026-11-27"
+      "local-privacy-charging-2026-11-27",
+      "local-integrated-web-regressions-2026-12-02"
     ],
-    "note": "Erasure request intake is idempotent and worker review exposes only scoped metadata. Execution and retention exceptions remain open."
+    "note": "Erasure request intake is idempotent, including portal retries after a lost response and foreground refresh. Worker review exposes scoped metadata. Execution and retention exceptions remain open."
   },
   {
     "point_id": "S82-0dd2cbdd0bd43ca9-1",
@@ -432,6 +465,31 @@
   }
 ],
   "evidence": [
+    {
+      "id": "local-integrated-web-regressions-2026-12-02",
+      "source_sha256": "5b1f7abdbff8c291082f9b48be5a1713ac910098898dc654115a13c82b7d687e",
+      "implementation_sha256": "3f40c8f22b1403dae1a4fbb4fe3e51abbb1c88ee363fcbcecd3a6c39014971c2",
+      "checked_at": "2026-12-02T06:58:00Z",
+      "reviewed_by": "Codex local run and scope review",
+      "checks": [
+        {
+          "kind": "local",
+          "head_sha": "3a6f9d76cebc628850daf91d588511f79169b8ea",
+          "conclusion": "success",
+          "command": "Run local Next and Chromium account flow, sandbox logout, and the vehicle HTTP continuation contract.",
+          "reference": "docs/progress/evidence/2026-12-02-integrated-web-regressions.log",
+          "sha256": "fe3da8d909d17b2c988a4d761e0a7b6cf2c54325e195d50c0a4bd334163b1179"
+        }
+      ],
+      "covers": [
+        "S21-c254e1eee63d8bff-1",
+        "S67-344d47c05b5051d1-1",
+        "S67-a47dd1e9f0d82c0c-1",
+        "S67-26f9956ece2a6af1-1",
+        "S82-7028dc25b846e0a1-1"
+      ],
+      "note": "Built customer portal and loopback HTTP coverage for request retry and account-scoped listing. Positive sign-in at the hosted Commerce boundary remains open."
+    },
     {
       "id": "local-application-sql-failure-2026-12-01",
       "source_sha256": "5b1f7abdbff8c291082f9b48be5a1713ac910098898dc654115a13c82b7d687e",
