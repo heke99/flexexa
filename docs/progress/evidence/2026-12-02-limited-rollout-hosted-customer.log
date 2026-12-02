@@ -1,0 +1,9 @@
+Vercel dpl_27VPUSKzhLTAJB1xkGx1mVJj7mto · Flexexa 5f3293f · sandbox Commerce 0654bf8.
+Protected Vercel, primary hosted Auth and sandbox Commerce: mobile account, history and detail, foreign account 403, privacy reference, explicit revocation of two sessions and refresh tokens, and successful fresh sign-in.
+Hosted results: both sessions can read sandbox history and detail, foreign account 403, privacy replay returned one reference.
+Both old access and refresh tokens were denied after explicit revoke-all; fresh login returned the same history.
+Environment: protected Vercel preview, primary hosted Supabase Auth and charging_subscription_sandbox.
+One confirmed synthetic customer, two isolated browser sessions, one personal account, one foreign fixture and one history row.
+Two privacy references total: one from the repeated API call and one from the independent mobile flow.
+The one-use Vercel share link was revoked and direct navigation returned 302.
+Thirty-eight exact Auth, sandbox and production-scope readback checks returned zero after cleanup.
