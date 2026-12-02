@@ -122,6 +122,17 @@ try {
   await technical(next, products, 503, 'COMMERCE_INVALID_RESPONSE', 'products');
   reply.body = { items: [], requests: [] };
   await probe(next, products, 200, reply.body);
+  const vehicleItems = Array.from({ length: 25 }, (_, index) => ({
+    id: `12345678-1234-4123-8123-${String(index + 1).padStart(12, '0')}`,
+    country: 'SE', plate: `FLT${index + 100}`, verified_at: null,
+  }));
+  reply.body = { items: vehicleItems, nextCursor: 'YQ' };
+  await technical(next, vehicles, 503, 'COMMERCE_INVALID_RESPONSE', 'vehicles');
+  reply.body = { items: vehicleItems, nextCursor: 'Yg' };
+  await probe(next, vehicles, 200, reply.body);
+  reply.body = { items: [vehicleItems[0]], nextCursor: null };
+  await probe(next, vehicles, 200, reply.body);
+  await probe(next, vehicles.split('?')[0], 200, reply.body);
   Object.assign(reply, { status: 302, headers: { Location: `https://${host}:${fixture.address().port}/unexpected` } });
   await technical(next, prefix, 503, 'COMMERCE_TRANSPORT', 'accounts');
   assert.ok(!calls.includes('/unexpected'));
