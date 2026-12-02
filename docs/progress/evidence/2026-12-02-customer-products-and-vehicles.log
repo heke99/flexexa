@@ -1,0 +1,17 @@
+{"event":"customer_api_failure","requestId":"a4733259-135e-4488-9c71-1d30d2ca4dc7","route":"products","technicalClass":"COMMERCE_INVALID_RESPONSE","upstreamStatus":200}
+✔ Mobile Chromium and Next respect GoTrue and Commerce account and session boundaries (9445.28917ms)
+ℹ F26: malformed real Commerce product response returned classified 503, UI retried to the PG-backed license, foreign tenant returned 403
+ℹ F30: 26 real PG vehicle rows rendered through a 25+1 Commerce cursor, foreign tenant 403, authorized other tenant rejected the cursor with 400, own scope still 200
+ℹ Two isolated mobile Chromium sessions opened the same history through Next and rejected another account
+ℹ Exact sandbox browser cancellation made no revocation; explicit confirmation returned 200, no-store and one sanitized upstream-success diagnostic
+ℹ Commerce revoke-all returned 200; two app sessions revoked, two provider sessions removed, both access and refresh tokens denied
+ℹ Fresh password login opened the same account and its session history
+ℹ Verified zero Auth user/session/refresh rows and zero Commerce fixture rows
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 9669.721823

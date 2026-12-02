@@ -1,0 +1,22 @@
+a6a16e1a9ec17f057f605db9467c0a347c40e682
+✔ dispatch and reconciliation reject contradictory observations and a retired meter epoch (1367.379713ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1719.004956
+▶ synthetic operator month ties verified home evidence to exactly one invoice and leaves roaming out of billing
+  ✔ negative approved correction delivers one test balance credit and recovers a lost response (669.29519ms)
+  ✔ signed renewal advances only with the exact posted home credit (188.647789ms)
+✔ synthetic operator month ties verified home evidence to exactly one invoice and leaves roaming out of billing (7202.276697ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 7539.66528

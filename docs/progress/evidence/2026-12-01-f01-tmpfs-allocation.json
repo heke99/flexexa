@@ -1,0 +1,13 @@
+{
+  "exit": 0,
+  "guardStopped": false,
+  "parentLimitMiB": 16384.0,
+  "parentMemoryAtStartMiB": 4991.49609375,
+  "parentSampledMaxMiB": 14675.0390625,
+  "parentMinimumHeadroomMiB": 1708.9609375,
+  "outerReserveMiB": 1536.0,
+  "requestedMiB": 9562.0,
+  "samples": 151,
+  "eventsBefore": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+  "eventsAfter": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n"
+}

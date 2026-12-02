@@ -1,0 +1,76 @@
+▲ Next.js 16.3.4 (Turbopack)
+✓ Running next.config.ts took 28ms
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 5.1s
+  Running TypeScript ...
+  Finished TypeScript in 3.5s ...
+  Collecting page data using 4 workers ...
+  Generating static pages using 4 workers (0/27) ...
+  Generating static pages using 4 workers (6/27) 
+  Generating static pages using 4 workers (13/27) 
+  Generating static pages using 4 workers (20/27) 
+✓ Generating static pages using 4 workers (27/27) in 277ms
+  Finalizing page optimization ...
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├ ○ /admin
+├ ○ /admin/ansokningar
+├ ○ /admin/installningar
+├ ƒ /api/admin/applications
+├ ƒ /api/admin/session
+├ ƒ /api/applications
+├ ƒ /api/internal/application-emails
+├ ƒ /api/kundkonto
+├ ƒ /api/kundkonto/[accountId]/bestallningar
+├ ƒ /api/kundkonto/[accountId]/fordon
+├ ƒ /api/kundkonto/[accountId]/laddningar
+├ ƒ /api/kundkonto/[accountId]/laddningar/[sessionId]
+├ ƒ /api/kundkonto/[accountId]/produkter
+├ ƒ /api/kundkonto/[accountId]/produkter/[productKey]
+├ ƒ /api/kundkonto/sakerhet/logga-ut-alla
+├ ƒ /api/v1/energy-wizard/assess
+├ ƒ /api/v1/energy-wizard/plan
+├ ƒ /api/v1/energy-wizard/prices
+├ ƒ /api/v1/partners/[partner]/offers
+├ ○ /app
+├ ƒ /app/konto
+├ ƒ /app/konto/oversikt
+├ ƒ /app/produkter
+├ ○ /cookies
+├ ○ /elbilsabonnemang
+├ ○ /elbilsabonnemang/integritet
+├ ○ /energi
+├ ○ /energioptimering
+├ ○ /energy-wizard
+├ ○ /energy-wizard/planering
+├ ○ /integritet
+├ ƒ /kontakt
+├ ○ /ladda
+├ ○ /manifest.webmanifest
+├ ƒ /partner/[partner]
+├ ○ /robots.txt
+├ ○ /sitemap.xml
+├ ○ /utvecklare
+└ ○ /villkor
+
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+
+✔ Mobile Chromium and Next respect GoTrue and Commerce account and session boundaries (17681.880132ms)
+ℹ Two isolated mobile Chromium sessions opened the same history through Next and rejected another account
+ℹ Exact sandbox browser cancellation made no revocation; explicit confirmation returned 200, no-store and one sanitized upstream-success diagnostic
+ℹ Commerce revoke-all returned 200; two app sessions revoked, two provider sessions removed, both access and refresh tokens denied
+ℹ Fresh password login opened the same account and its session history
+ℹ Verified zero Auth user/session/refresh rows and zero Commerce fixture rows
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 17924.555538

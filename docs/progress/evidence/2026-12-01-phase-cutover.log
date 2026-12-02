@@ -1,0 +1,30 @@
+fresh
+✔ the pilot binds tenant EVSEs and meters and rechecks the verified site budget through dispatch (3199.750211ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3478.64466
+upgrade
+✔ the pilot binds tenant EVSEs and meters and rechecks the verified site budget through dispatch (2755.595632ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2972.891979
+pglite
+✔ the pilot binds tenant EVSEs and meters and rechecks the verified site budget through dispatch (5117.614104ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5348.409024
