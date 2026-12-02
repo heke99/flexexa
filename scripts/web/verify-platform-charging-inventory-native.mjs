@@ -12,9 +12,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { startGoTrue, verifyWithGoTrue } from './platform-inventory-gotrue.mjs';
 
 const backend = process.argv[2];
-if (!backend) throw new Error('Usage: node scripts/web/verify-platform-charging-inventory-native.mjs CHARGING_SUBSCRIPTION_CHECKOUT [--http|--browser|--gotrue]');
+if (!backend) throw new Error('Usage: node scripts/web/verify-platform-charging-inventory-native.mjs CHARGING_SUBSCRIPTION_CHECKOUT [--http|--browser|--gotrue|--gotrue-staggered-expiry]');
 const verifyBrowser = process.argv.includes('--browser');
-const useGoTrue = process.argv.includes('--gotrue');
+const staggeredExpiry = process.argv.includes('--gotrue-staggered-expiry');
+const useGoTrue = process.argv.includes('--gotrue') || staggeredExpiry;
 if (useGoTrue && (!process.env.FLEXEXA_GOTRUE_BINARY || verifyBrowser || process.argv.includes('--http'))) {
   throw new Error('--gotrue requires FLEXEXA_GOTRUE_BINARY and runs independently of --http and --browser');
 }
@@ -50,7 +51,7 @@ try {
     create schema auth;
   `);
   if (useGoTrue) {
-    gotrue = await startGoTrue(process.env.FLEXEXA_GOTRUE_BINARY, { admin, password, port });
+    gotrue = await startGoTrue(process.env.FLEXEXA_GOTRUE_BINARY, { admin, password, port, ...(staggeredExpiry && { jwtLifetime: 18 }) });
   } else {
     await admin.query(`
       create type auth.aal_level as enum ('aal1','aal2','aal3');
@@ -87,7 +88,7 @@ try {
     grant execute on function public.flexexa_charging_inventory(uuid) to authenticated;
   `);
   await admin.query(migration);
-  if (gotrue) await verifyWithGoTrue(gotrue, admin);
+  if (gotrue) await verifyWithGoTrue(gotrue, admin, { staggeredExpiry });
   else await verifyInventory();
 } finally {
   try {

@@ -21,8 +21,20 @@ function readSeal(purpose: string, primary: string, value?: string) {
  return timingSafeEqual(Buffer.from(digest,"hex"), Buffer.from(seal(purpose,primary,content),"hex")) ? content : null;
 }
 
-export function boundInventoryToken(primary?: string, value?: string) {
+export function inventoryTokenForLogout(primary?: string, value?: string) {
  return primary ? readSeal("admin-inventory", primary, value) : null;
+}
+
+export function boundInventoryToken(primary?: string, value?: string) {
+ if (!primary) return null;
+ const token = inventoryTokenForLogout(primary,value);
+ if (!token) return null;
+ try {
+  const { exp } = JSON.parse(Buffer.from(primary.split(".")[1]!, "base64url").toString("utf8"));
+  return Number.isSafeInteger(exp) && exp > Math.floor(Date.now()/1000) ? token : null;
+ } catch {
+  return null;
+ }
 }
 
 async function auth(token: string, path: string, input?: object) {

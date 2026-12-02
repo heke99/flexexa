@@ -1,6 +1,6 @@
 import {cookies} from "next/headers";
 import {NextResponse} from "next/server";
-import {adminCookieOptions,adminInventoryCookie} from "@/domains/applications/admin-mfa";
+import {adminCookieOptions,adminInventoryCookie,inventoryTokenForLogout} from "@/domains/applications/admin-mfa";
 import {randomUUID} from "node:crypto";
 import {JsonRequestError,readBoundedJson} from "@/lib/bounded-json-request";
 import {isCustomerResourceId} from "@/lib/customer-accounts";
@@ -116,24 +116,30 @@ function hasScopedLogoutSession(token: unknown): token is string {
  }
 }
 
+async function revokeAdminSession(token: string) {
+ const { url, key } = settings();
+ const result = await requestAdminDependency(url + "/auth/v1/logout?scope=local", {
+  method: "POST", headers: { apikey: key, Authorization: "Bearer " + token },
+  cache: "no-store", signal: AbortSignal.timeout(8000),
+ }, "AUTH");
+ if (result.status === 204) return;
+ if (result.status === 429) throw limitedApplicationResponse(result);
+ const body = result.status === 401 || result.status === 403 ? await result.json().catch(() => null) : null;
+ const reason = body?.error_code;
+ if (reason === "bad_jwt" || reason === "session_not_found" || reason === "user_not_found") return reason;
+ throw new ApplicationError("AUTH_LOGOUT_UNAVAILABLE", 503);
+}
+
 export async function DELETE(request: Request) {
  const headers = { ...loginHeaders, Vary: "Cookie" };
  if (!validOrigin(request)) return NextResponse.json({ error: "Nekad åtkomst" }, { status: 403, headers });
  try {
-  const token = (await cookies()).get("flexexa_admin")?.value;
-  if (hasScopedLogoutSession(token)) {
-   const { url, key } = settings();
-   const result = await requestAdminDependency(url + "/auth/v1/logout?scope=local", {
-    method: "POST", headers: { apikey: key, Authorization: "Bearer " + token },
-    cache: "no-store", signal: AbortSignal.timeout(8000),
-   }, "AUTH");
-   if (result.status === 429) throw limitedApplicationResponse(result);
-   if (result.status !== 204) {
-    const body = result.status === 401 || result.status === 403 ? await result.json().catch(() => null) : null;
-    if (!["bad_jwt", "session_not_found", "user_not_found"].includes(body?.error_code)) {
-     throw new ApplicationError("AUTH_LOGOUT_UNAVAILABLE", 503);
-    }
-   }
+  const stored = await cookies();
+  const token = stored.get("flexexa_admin")?.value;
+  if (hasScopedLogoutSession(token) && await revokeAdminSession(token) === "bad_jwt") {
+   // The inventory cookie binds a newer token from the same verified Auth session.
+   const proof = inventoryTokenForLogout(token,stored.get(adminInventoryCookie)?.value);
+   if (hasScopedLogoutSession(proof)) await revokeAdminSession(proof);
   }
   const response = NextResponse.json({ ok: true }, { headers });
   response.cookies.set("flexexa_admin", "", { ...adminCookieOptions, maxAge: 0 });

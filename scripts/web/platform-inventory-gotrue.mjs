@@ -41,7 +41,7 @@ async function stop(child) {
 
 // The gateway mounts the standalone GoTrue service at the hosted Auth prefix.
 // Edge runs from the application's source in Node. Only the REST routing is emulated.
-export async function startGoTrue(binary, { admin, password, port }) {
+export async function startGoTrue(binary, { admin, password, port, jwtLifetime = 3600 }) {
   const signingKey = randomBytes(32).toString('hex');
   const challenges = new Map();
   const serviceKey = randomUUID();
@@ -119,7 +119,7 @@ export async function startGoTrue(binary, { admin, password, port }) {
     GOTRUE_SITE_URL: origin, GOTRUE_DB_DRIVER: 'postgres',
     DATABASE_URL: 'postgres://postgres:' + password + '@127.0.0.1:' + port + '/postgres?sslmode=disable&search_path=auth%2Cpublic',
     GOTRUE_JWT_SECRET: signingKey, GOTRUE_JWT_ISSUER: origin + '/auth/v1',
-    GOTRUE_JWT_AUD: 'authenticated', GOTRUE_JWT_DEFAULT_GROUP_NAME: 'authenticated', GOTRUE_JWT_EXP: '3600',
+    GOTRUE_JWT_AUD: 'authenticated', GOTRUE_JWT_DEFAULT_GROUP_NAME: 'authenticated', GOTRUE_JWT_EXP: String(jwtLifetime),
     GOTRUE_DB_MAX_POOL_SIZE: '4', GOTRUE_EXTERNAL_EMAIL_ENABLED: 'true', GOTRUE_MAILER_AUTOCONFIRM: 'true',
     GOTRUE_MFA_TOTP_ENROLL_ENABLED: 'true', GOTRUE_MFA_TOTP_VERIFY_ENABLED: 'true',
   };
@@ -169,7 +169,7 @@ export function totp(secret, counter) {
   return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0');
 }
 
-export async function verifyWithGoTrue({ origin, signingKey, settingsSecret, challenges }, admin) {
+export async function verifyWithGoTrue({ origin, signingKey, settingsSecret, challenges }, admin, { staggeredExpiry = false } = {}) {
   const credentials = { email: 'admin@inventory-fixture.test', password: randomBytes(24).toString('base64url') };
   const auth = (path, { token, body, method = body === undefined ? 'GET' : 'POST' } = {}) => fetch(origin + '/auth/v1/' + path, {
     method, headers: { ...(token && { Authorization: 'Bearer ' + token }),
@@ -253,6 +253,8 @@ export async function verifyWithGoTrue({ origin, signingKey, settingsSecret, cha
       ...(body !== undefined && { body: JSON.stringify(body) }), signal: AbortSignal.timeout(10000),
     });
     const sessionPath = '/api/admin/session';
+    // Wait for a fresh authenticator step so the valid code cannot replay enrollment.
+    await delay(Math.max(0, (firstCounter + 1) * 30000 - Date.now() + 150));
     const login = await request(sessionPath, { body: credentials });
     assert.equal(login.status, 200);
     const primary = login.headers.getSetCookie()[0].split(';')[0];
@@ -276,8 +278,7 @@ export async function verifyWithGoTrue({ origin, signingKey, settingsSecret, cha
       assert.ok(Number(deadline) <= expiry && Number(deadline) > Date.now() / 1000);
       return challenge;
     };
-    // Wait for a fresh authenticator step so the valid code cannot replay first enrollment.
-    await delay(Math.max(0, (firstCounter + 1) * 30000 - Date.now() + 150));
+    if (staggeredExpiry) await delay(5000);
     const nowCounter = Math.floor(Date.now() / 30000);
     const currentCodes = [-1, 0, 1].map(offset => totp(secret, nowCounter + offset));
     const wrong = ['000000', '000001', '000002', '000003'].find(value => !currentCodes.includes(value));
@@ -317,22 +318,35 @@ export async function verifyWithGoTrue({ origin, signingKey, settingsSecret, cha
     await admin.query("update public.platform_memberships set status='suspended' where id=$1", [membership]);
     assert.equal((await fetch(inventory, { headers: { Cookie: cookie } })).status, 403);
     await admin.query("update public.platform_memberships set status='active' where id=$1", [membership]);
+    if (staggeredExpiry) {
+      assert.ok(upgraded.exp >= fresh.exp + 4);
+      await delay(Math.max(0, fresh.exp * 1000 - Date.now() + 150));
+      assert.equal((await auth('user', { token: primaryToken })).status, 403);
+      assert.equal((await auth('user', { token: aal2Token })).status, 200);
+    }
     const independent = await auth('token?grant_type=password', { body: credentials });
     assert.equal(independent.status, 200);
     const { access_token: independentToken } = await independent.json();
     const independentSession = claims(independentToken, 'aal1').session_id;
     assert.notEqual(independentSession, fresh.session_id);
-    assert.equal((await fetch(inventory, { headers: { Cookie: cookie } })).status, 200);
+    const inventoryStatusAfterTimePasses = (await fetch(inventory, { headers: { Cookie: cookie } })).status;
+    const mismatchedCookie = `flexexa_admin=${independentToken}; ${proof}`;
+    assert.equal((await fetch(inventory, { headers: { Cookie: mismatchedCookie } })).status, 401);
+    assert.equal((await request(sessionPath, { method: 'DELETE', cookie: proof })).status, 200);
+    assert.equal((await auth('user', { token: aal2Token })).status, 200);
     const logout = await request(sessionPath, { method: 'DELETE', cookie });
     assert.equal(logout.status, 200);
     const cleared = logout.headers.getSetCookie();
     assert.equal(cleared.length, 2);
     assert.ok(cleared.every(value => value.includes('Max-Age=0')));
-    assert.equal(await sessionRow(fresh.session_id), undefined);
+    const ended = await sessionRow(fresh.session_id) === undefined;
+    if (staggeredExpiry) console.log(`Expired primary plus live bound proof: inventory HTTP ${inventoryStatusAfterTimePasses}; GoTrue session revoked ${ended}.`);
+    assert.equal(inventoryStatusAfterTimePasses, staggeredExpiry ? 401 : 200);
+    assert.ok(ended);
     for (const token of [primaryToken, aal2Token]) {
       const stale = await auth('user', { token });
       assert.equal(stale.status, 403);
-      assert.equal((await stale.json()).error_code, 'session_not_found');
+      assert.equal((await stale.json()).error_code, staggeredExpiry && token === primaryToken ? 'bad_jwt' : 'session_not_found');
     }
     assert.equal((await fetch(inventory, { headers: { Cookie: cookie } })).status, 401);
     assert.equal((await request(sessionPath, { method: 'DELETE', cookie })).status, 200);
