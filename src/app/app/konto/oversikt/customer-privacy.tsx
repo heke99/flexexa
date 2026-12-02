@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { isPrivacyRequestKind, personalProfileExport, privacyReceipt, type PrivacyRequestKind } from "@/lib/customer-privacy";
 
-type PrivacyFetch = (path: string, body: object, signal: AbortSignal, key?: string) =>
+export type PrivacyAction = "export" | PrivacyRequestKind;
+type PrivacyFetch = (action: PrivacyAction, signal: AbortSignal) =>
   Promise<{ status: number; ok: boolean; data: unknown }>;
 
 const unavailable = "Åtgärden kunde inte genomföras. Försök igen.";
@@ -24,14 +25,13 @@ function saveProfile(data: object) {
 
 export function CustomerPrivacy({ accountId, request }: { accountId: string; request: PrivacyFetch }) {
   const pending = useRef<AbortController | null>(null);
-  const keys = useRef<Partial<Record<PrivacyRequestKind, string>>>({});
   const [kind, setKind] = useState<PrivacyRequestKind>("access");
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState("");
 
   useEffect(() => () => pending.current?.abort(), []);
 
-  async function submit(action: "export" | PrivacyRequestKind) {
+  async function submit(action: PrivacyAction) {
     if (pending.current) return;
     const controller = new AbortController();
     pending.current = controller;
@@ -39,9 +39,7 @@ export function CustomerPrivacy({ accountId, request }: { accountId: string; req
     setMessage("");
     const exporting = action === "export";
     try {
-      const key = exporting ? undefined : (keys.current[action] ??= crypto.randomUUID());
-      const response = await request(`/api/kundkonto/${accountId}/integritet/${exporting ? "utdrag" : "begaran"}`,
-        exporting ? {} : { kind: action }, controller.signal, key);
+      const response = await request(action, controller.signal);
       const { data } = response;
       if (controller.signal.aborted) return;
       if (!response.ok) {

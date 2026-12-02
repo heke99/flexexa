@@ -37,6 +37,7 @@ const accounts = {
 const userIds = { first: randomUUID(), second: randomUUID() };
 const productPath = ({ id }) => `/v1/accounts/${id}/product-access`;
 const privacyCalls = [];
+let denyPrivacySession = false;
 const privacyReference = '33333333-4444-4555-8666-777777777777';
 const privateOrder = '77777777-7777-4777-8777-777777777777';
 const companyOrder = '88888888-8888-4888-8888-888888888888';
@@ -255,6 +256,7 @@ try {
         if (input.kind !== 'access' || !req.headers['idempotency-key'] || req.headers.origin || req.headers.cookie) {
           return reply(400, { error: 'INVALID_INPUT' });
         }
+        if (denyPrivacySession) return reply(401, { error: 'SESSION_REVOKED' });
         privacyCalls.push(req.headers['idempotency-key']);
         if (privacyCalls.length === 1) return reply(503, { error: 'UNAVAILABLE' });
         return reply(201, { status: 'received', kind: 'access', reference: privacyReference });
@@ -536,6 +538,11 @@ try {
   assert.equal(await execute('return document.querySelector("main h2")?.textContent?.trim();'), 'Mina konton');
   await clickButton('Skicka begäran');
   await pending(async () => (await text()).includes('Åtgärden kunde inte genomföras. Försök igen.'));
+  const firstLoginAccountReads = () => calls.filter(({ path, actor }) => path === '/v1/accounts' && actor === 'first').length;
+  const beforePrivacyRefresh = firstLoginAccountReads();
+  await foregroundAccountPage();
+  await pending(() => firstLoginAccountReads() === beforePrivacyRefresh + 1);
+  await pending(async () => (await text()).includes('Mina personuppgifter'));
   await clickButton('Skicka begäran');
   await pending(async () => (await text()).includes(privacyReference));
   assert.equal(privacyCalls.length, 2);
@@ -640,6 +647,7 @@ try {
   assert.deepEqual(businessCalls().map(({ method, path, actor, assurance }) => [method, path, actor, assurance]), [
     ['GET', '/v1/accounts', 'first', 'aal1'],
     ['POST', `/v1/accounts/${personal.id}/privacy-requests`, 'first', 'aal1'],
+    ['GET', '/v1/accounts', 'first', 'aal1'],
     ['POST', `/v1/accounts/${personal.id}/privacy-requests`, 'first', 'aal1'],
     ['POST', `/v1/accounts/${personal.id}/personal-data-export`, 'first', 'aal1'],
     ['GET', productPath(personal), 'first', 'aal1'], ['GET', productPath(company), 'first', 'aal1'],
@@ -1038,6 +1046,14 @@ try {
   await pending(async () => (await text()).includes('Mitt nya privatkonto · Privat · Ägare'));
   await assertNoStorage();
   verified.push('keyboard personal account setup, safe retry, and membership confirmation across foreground refresh');
+  await clickButton('Logga ut');
+  await pending(async () => (await text()).includes('Lösenord'));
+  await login('first');
+  await pending(async () => (await text()).includes('Mina personuppgifter'));
+  denyPrivacySession = true;
+  await clickButton('Skicka begäran');
+  await pending(async () => (await text()).includes('Lösenord') && !(await text()).includes('Konto Grön'));
+  verified.push('privacy session revocation clears the active account and shows sign-in');
   console.log(JSON.stringify({ gate: 'web-customer-account-browser', status: 'passed', browser: browser.capabilities.browserVersion, checks: verified }));
 } finally {
   if (session) {

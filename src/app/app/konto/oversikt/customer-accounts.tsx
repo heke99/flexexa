@@ -7,7 +7,7 @@ import { accountRoleLabels, type CustomerAccount } from "@/lib/customer-accounts
 import type { RequestedProductKey } from "@/lib/customer-product-access";
 import type { CustomerVehiclePage } from "@/lib/customer-vehicles";
 import type { CustomerSessionPage } from "@/lib/customer-sessions";
-import { CustomerPrivacy } from "./customer-privacy";
+import { CustomerPrivacy, type PrivacyAction } from "./customer-privacy";
 import { CustomerProducts, type ProductSelection } from "./customer-products";
 import { CustomerOrdersPanel, type OrderSelection } from "./customer-orders";
 import { CustomerVehiclesPanel, type VehicleSelection } from "./customer-vehicles";
@@ -80,6 +80,7 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
   const pending = useRef<{ login: CustomerLogin; factors: VerificationFactor[] } | null>(null);
   const operation = useRef<AbortController | null>(null);
   const personalAccountCreation = useRef<AbortController | null>(null);
+  const privacyRequestKeys = useRef(new Map<string, string>());
   const globalLogoutRequest = useRef<AbortController | null>(null);
   const productRequest = useRef<ProductRequest | null>(null);
   const expiration = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -110,6 +111,7 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
     operation.current?.abort();
     operation.current = null;
     personalAccountCreation.current = null;
+    privacyRequestKeys.current.clear();
     globalLogoutRequest.current = null;
     productRequest.current = null;
     clearTimeout(expiration.current);
@@ -645,16 +647,26 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
   }
 
   const privateAccount = accounts?.find(account => account.kind === "personal" && account.role === "owner");
-  async function requestPrivacy(path: string, body: object, signal: AbortSignal, key?: string) {
+  async function requestPrivacy(action: PrivacyAction, signal: AbortSignal) {
     const login = active.current;
-    if (!login) throw Error(expired);
+    if (!login || !privateAccount) throw Error(expired);
+    const exporting = action === "export";
+    const path = `/api/kundkonto/${privateAccount.id}/integritet/${exporting ? "utdrag" : "begaran"}`;
     const options = accountRequest(login, signal);
+    let key: string | undefined;
+    if (!exporting) {
+      // Retain uncertain submission keys across account-list revalidation.
+      const scope = `${privateAccount.id}:${action}`;
+      key = privacyRequestKeys.current.get(scope) ?? crypto.randomUUID();
+      privacyRequestKeys.current.set(scope, key);
+    }
     const response = await fetch(path, { ...options, method: "POST",
       headers: { ...options.headers, "Content-Type": "application/json", ...(key ? { "Idempotency-Key": key } : {}) },
-      body: JSON.stringify(body),
+      body: JSON.stringify(exporting ? {} : { kind: action }),
     });
     const data: unknown = await response.json();
     if (active.current !== login) throw Error(expired);
+    if (response.status === 401) void clear(expired);
     return { status: response.status, ok: response.ok, data };
   }
 
