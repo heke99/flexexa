@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { accountRoleLabels, type CustomerAccount } from "@/lib/customer-accounts";
 import type { RequestedProductKey } from "@/lib/customer-product-access";
 import type { CustomerVehiclePage } from "@/lib/customer-vehicles";
+import type { CustomerSessionPage } from "@/lib/customer-sessions";
 import { CustomerPrivacy } from "./customer-privacy";
 import { CustomerProducts, type ProductSelection } from "./customer-products";
 import { CustomerOrdersPanel, type OrderSelection } from "./customer-orders";
@@ -406,7 +407,7 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
     }
   }
 
-  async function showSessions(account: CustomerAccount, sessionId?: string) {
+  async function showSessions(account: CustomerAccount, sessionId?: string, previous?: CustomerSessionPage) {
     const login = active.current;
     if (!login || working || creatingPersonal) return;
     operation.current?.abort();
@@ -414,14 +415,18 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
     operation.current = request;
     const selection = { accountId: account.id, accountName: account.name, sessionId };
     const unavailableSessions = "Laddningarna kunde inte hämtas. Försök igen eller öppna kundportalen.";
+    const showError = (message: string) => setSessions(previous
+      ? { ...selection, status: "list", page: previous, pageError: message }
+      : { ...selection, status: "error", message });
     setMessage("");
     setProducts(null);
     setOrders(null);
     setVehicles(null);
-    setSessions({ ...selection, status: "loading" });
+    setSessions(previous ? { ...selection, status: "list", page: previous, paging: true } : { ...selection, status: "loading" });
     try {
       const detail = sessionId ? `/${encodeURIComponent(sessionId)}` : "";
-      const response = await fetch(`/api/kundkonto/${encodeURIComponent(account.id)}/laddningar${detail}`, accountRequest(login, request.signal));
+      const query = previous?.nextCursor ? `?after=${encodeURIComponent(previous.nextCursor)}` : "";
+      const response = await fetch(`/api/kundkonto/${encodeURIComponent(account.id)}/laddningar${detail}${query}`, accountRequest(login, request.signal));
       const result = await response.json();
       if (operation.current !== request) return;
       if (response.status === 401 || (response.status === 403 && result.error !== "ACCESS_DENIED")) {
@@ -429,14 +434,20 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
       } else if (response.status === 403) {
         void load(accessDenied);
       } else if (response.ok) {
-        setSessions(sessionId ? { ...selection, status: "detail", session: result } : { ...selection, status: "list", items: result.items });
+        if (sessionId) setSessions({ ...selection, status: "detail", session: result });
+        else {
+          const page: CustomerSessionPage = result;
+          const seen = new Set(previous?.items.map(session => session.id.toLowerCase()));
+          if (page.items.some(session => seen.has(session.id.toLowerCase()))) showError(unavailableSessions);
+          else setSessions({ ...selection, status: "list", page: { ...page, items: [...(previous?.items ?? []), ...page.items] } });
+        }
       } else {
         const message = response.status === 404 && result.error === "NOT_FOUND" ? "Laddningen är inte tillgänglig på det här kontot."
           : response.status === 429 ? accountError(result.error) : unavailableSessions;
-        setSessions({ ...selection, status: "error", message });
+        showError(message);
       }
     } catch {
-      if (operation.current === request) setSessions({ ...selection, status: "error", message: unavailableSessions });
+      if (operation.current === request) showError(unavailableSessions);
     } finally {
       if (operation.current === request) operation.current = null;
     }
@@ -662,7 +673,8 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
         refresh={() => void showOrders(orderAccount)} />}
       {vehicles && vehicleAccount && <CustomerVehiclesPanel selection={vehicles}
         retry={() => void showVehicles(vehicleAccount)} loadMore={page => void showVehicles(vehicleAccount, page)} />}
-      {sessions && sessionAccount && <CustomerSessionsPanel selection={sessions} open={id => void showSessions(sessionAccount, id)} />}
+      {sessions && sessionAccount && <CustomerSessionsPanel selection={sessions} open={id => void showSessions(sessionAccount, id)}
+        loadMore={page => void showSessions(sessionAccount, undefined, page)} />}
       {privateAccount && <CustomerPrivacy key={privateAccount.id} accountId={privateAccount.id} request={requestPrivacy} />}
       {accounts && !privateAccount &&
         <form className="wizard-form" method="post" onSubmit={createPersonal} aria-busy={creatingPersonal}>

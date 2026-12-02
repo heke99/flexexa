@@ -125,7 +125,7 @@ try {
     const orderList = orderPaths.has(request.url);
     const vehicleList = /^\/v1\/accounts\/([0-9a-f-]{36})\/vehicles\?limit=25(?:&after=[A-Za-z0-9_-]{1,512})?$/.exec(request.url);
     const knownVehicleAccount = vehicleList && [scenario.customer, scenario.other, scenario.company].includes(vehicleList[1]);
-    const sessionPath = /^\/v1\/accounts\/([0-9a-f-]{36})\/sessions(?:\?limit=10|\/[0-9a-f-]{36})$/.exec(request.url);
+    const sessionPath = /^\/v1\/accounts\/([0-9a-f-]{36})\/sessions(?:\?limit=10(?:&after=[A-Za-z0-9_-]{1,512})?|\/[0-9a-f-]{36})$/.exec(request.url);
     const knownSessionAccount = sessionPath && [scenario.customer, scenario.other, scenario.company].includes(sessionPath[1]);
     const accountWrite = accountList && request.method === 'POST';
     const privacyPath = /^\/v1\/accounts\/([0-9a-f-]{36})\/(personal-data-export|privacy-requests)$/.exec(request.url);
@@ -379,6 +379,7 @@ try {
   const sessions = (accountId, token, status, path = '') => requestAccount(`/${accountId}/laddningar${path}`, token && `Bearer ${token}`, status);
   assert.deepEqual(await sessions(scenario.customer, null, 401), { error: 'UNAUTHENTICATED' });
   assert.deepEqual(await sessions(scenario.customer, recipient, 400, '?limit=25'), { error: 'INVALID_INPUT' });
+  assert.deepEqual(await sessions(scenario.customer, recipient, 400, '?after=a&after=b'), { error: 'INVALID_INPUT' });
   assert.deepEqual(await sessions(scenario.customer, recipient, 400, '/bad-id'), { error: 'INVALID_INPUT' });
   assert.equal(sessionReads, 0);
   const visible = { id: visibleSession, status: 'completed', createdAt: sessionDate, updatedAt: sessionUpdate };
@@ -391,6 +392,28 @@ try {
   assert.deepEqual(await sessions(scenario.other, outsider, 404, `/${visibleSession}`), { error: 'NOT_FOUND' });
   assert.deepEqual(await sessions(scenario.customer, billing, 403), { error: 'ACCESS_DENIED' });
   assert.equal(sessionReads, 7);
+  const sessionPageFixture = new Client({ connectionString: databaseUrl });
+  await sessionPageFixture.connect();
+  let olderSessionIds;
+  try {
+    const { rows } = await sessionPageFixture.query(`INSERT INTO charging_subscription.sessions
+      (id,account_id,subscription_id,vehicle_id,evse_id,provider,provider_session_id,status,created_at,updated_at,requested_principal_id)
+      SELECT gen_random_uuid(),s.account_id,s.subscription_id,s.vehicle_id,s.evse_id,s.provider,
+        'internal-session-history-'||g.i,'completed',s.created_at-make_interval(mins=>g.i),s.updated_at,s.requested_principal_id
+      FROM charging_subscription.sessions s CROSS JOIN generate_series(1,9) g(i) WHERE s.id=$1 RETURNING id,created_at`, [visibleSession]);
+    olderSessionIds = rows.sort((a,b) => b.created_at - a.created_at).map(({id}) => id);
+  } finally {
+    await sessionPageFixture.end();
+  }
+  const sessionPage = await sessions(scenario.customer, recipient, 200);
+  assert.match(sessionPage.nextCursor, /^[A-Za-z0-9_-]+$/);
+  assert.deepEqual(sessionPage.items.map(({id})=>id), [hiddenSession, visibleSession, ...olderSessionIds.slice(0,8)]);
+  const sessionCursor = `?after=${encodeURIComponent(sessionPage.nextCursor)}`;
+  const sessionTail = await sessions(scenario.customer, recipient, 200, sessionCursor);
+  assert.deepEqual(Object.keys(sessionTail), ['items']);
+  assert.deepEqual(sessionTail.items.map(({id})=>id), olderSessionIds.slice(8));
+  assert.deepEqual(await sessions(scenario.other, outsider, 400, sessionCursor), { error: 'INVALID_CURSOR' });
+  assert.equal(sessionReads, 10);
   assert.deepEqual(await account(fresh, 200), { items: [] });
   const create = (token, status, origin, body = { name: '  Mitt nya privatkonto  ' }) => requestAccount(
     '', token && `Bearer ${token}`, status, { method: 'POST', origin, body },
@@ -407,7 +430,7 @@ try {
   assert.deepEqual(await account(fresh, 200), { items: [{ ...created, role: 'owner' }] });
   assert.equal(accountWrites, 2);
   assert.equal(unexpectedRequests, 0);
-  console.log('Verified Next account creation, product, order, session and paged vehicle flows through PostgreSQL with tenant, billing and driver isolation.');
+  console.log('Verified Next account creation, product, order, paged session and vehicle flows through PostgreSQL with tenant, billing and driver isolation.');
 } finally {
   await stop(next);
   if (tls?.listening) {

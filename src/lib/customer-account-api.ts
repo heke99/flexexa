@@ -7,11 +7,12 @@ import type { RequestedProductKey } from "@/lib/customer-product-access";
 import { JsonRequestError, readBoundedJson } from "@/lib/bounded-json-request";
 import { isPrivacyRequestKind, personalProfileExport, privacyReceipt, type PrivacyRequestKind } from "@/lib/customer-privacy";
 import type { CustomerVehicleListPath } from "@/lib/customer-vehicles";
+import type { CustomerSessionListPath } from "@/lib/customer-sessions";
 
 const authErrors = ["MFA_REQUIRED", "RECOVERY_REQUIRED", "VERIFIED_EMAIL_REQUIRED"];
 type AccountApiPath = "/v1/accounts" | `/v1/accounts/${string}/product-access` |
   `/v1/accounts/${string}/orders?limit=10` | CustomerVehicleListPath |
-  `/v1/accounts/${string}/sessions?limit=10` | `/v1/accounts/${string}/sessions/${string}` |
+  CustomerSessionListPath | `/v1/accounts/${string}/sessions/${string}` |
   `/v1/accounts/${string}/${"privacy-requests" | "personal-data-export"}`;
 type AccountWrite = {
   status: 200 | 201 | 202;

@@ -1,12 +1,13 @@
 import { readCustomerAccountApi } from "@/lib/customer-account-api";
-import { isCustomerResourceId } from "@/lib/customer-accounts";
-import { normalizeCustomerSessions } from "@/lib/customer-sessions";
+import { customerSessionListPath, normalizeCustomerSessions } from "@/lib/customer-sessions";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request, context: { params: Promise<{ accountId: string }> }) {
   const { accountId } = await context.params;
-  const path = isCustomerResourceId(accountId) && !new URL(request.url).search
-    ? `/v1/accounts/${accountId}/sessions?limit=10` as const : null;
-  return readCustomerAccountApi(request, path, normalizeCustomerSessions);
+  const query = new URL(request.url).searchParams;
+  return readCustomerAccountApi(request, customerSessionListPath(accountId, query), payload => {
+    const page = normalizeCustomerSessions(payload);
+    return page?.nextCursor === query.get("after") ? null : page;
+  });
 }

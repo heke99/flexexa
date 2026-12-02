@@ -42,6 +42,8 @@ const privateOrder = '77777777-7777-4777-8777-777777777777';
 const companyOrder = '88888888-8888-4888-8888-888888888888';
 const personalSession = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
 const companySession = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb';
+const oldestCompanySession = 'cccccccc-3333-4333-8333-cccccccccccc';
+const companySessionCursor = 'fixture_company_session_cursor';
 const vehicleCursor = 'eyJ4IjoxfQ';
 const grant = (product_key, enabled, status = 'active') => ({ product_key, status, version: 4, enabled, expires_at: null });
 const productAccess = new Map([
@@ -110,6 +112,8 @@ let heldOrderReply;
 let heldProductWrite;
 let heldSessionReply;
 const accountsWithoutSessions = new Set();
+let companySessionPagination = false;
+let rejectSessionContinuation = false;
 let loseAccountCreationReply = false;
 let heldAccountCreationReply;
 let heldCreatedAccountList;
@@ -281,6 +285,21 @@ try {
         const session = { id, status: accountId === personal.id ? 'uncertain' : 'completed',
           created_at: '2026-11-21T10:00:00Z', updated_at: '2026-11-21T11:00:00Z',
           provider_session_id: 'never-show-fixture-provider-session' };
+        if (!sessionId && accountId === company.id && companySessionPagination) {
+          if (url.search === '?limit=10') {
+            const earlier = Array.from({ length: 9 }, (_, i) => ({ ...session,
+              id: `dddddddd-4444-4444-8444-${String(i).padStart(12, '0')}`,
+              created_at: '2026-11-20T10:00:00Z', updated_at: '2026-11-20T11:00:00Z',
+            }));
+            return reply(200, { items: [session, ...earlier], nextCursor: companySessionCursor });
+          }
+          if (url.search === `?limit=10&after=${companySessionCursor}`) {
+            if (rejectSessionContinuation) return reply(503, { error: 'TEMPORARY_FIXTURE_FAILURE' });
+            return reply(200, { items: [{ ...session, id: oldestCompanySession,
+              created_at: '2026-11-19T10:00:00Z', updated_at: '2026-11-19T11:00:00Z' }], nextCursor: null });
+          }
+          return reply(400, { error: 'INVALID_CURSOR' });
+        }
         if (!sessionId && url.search === '?limit=10') {
           return reply(200, { items: accountsWithoutSessions.has(accountId) ? [] : [session], nextCursor: null });
         }
@@ -715,6 +734,26 @@ try {
   await pending(async () => /Senaste laddningar/.test(await text()) && (await text()).includes(companySession));
   await assertNoStorage();
   verified.push('account-scoped recent charging and details, keyboard access and stale cross-account replies discarded');
+
+  companySessionPagination = true;
+  try {
+    await clickButton('Uppdatera laddningar', true);
+    await pending(async () => (await text()).includes('Visa äldre laddningar'));
+    rejectSessionContinuation = true;
+    await clickButton('Visa äldre laddningar', true);
+    await pending(async () => (await text()).includes('Laddningarna kunde inte hämtas.'));
+    assert.match(await text(), new RegExp(companySession));
+    assert.doesNotMatch(await text(), new RegExp(oldestCompanySession));
+    rejectSessionContinuation = false;
+    await clickButton('Visa äldre laddningar', true);
+    await pending(async () => (await text()).includes(oldestCompanySession));
+    assert.match(await text(), new RegExp(companySession));
+    assert.doesNotMatch(await text(), /Visa äldre laddningar|never-show-fixture-provider-session/);
+  } finally {
+    companySessionPagination = false;
+    rejectSessionContinuation = false;
+  }
+  verified.push('session history continuation, retry preserving first page, and terminal page');
 
   try {
     accountsWithoutSessions.add(company.id);
