@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { customerAccountConfig } from "@/lib/customer-account-config";
+import { customerAccountConfig, customerPilotConfig } from "@/lib/customer-account-config";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Hjälp med inloggning", robots: { index: false, follow: false } };
 
-export default function CustomerLoginHelp() {
+export default async function CustomerLoginHelp({ searchParams }: { searchParams: Promise<{ pilot?: string | string[] }> }) {
   const config = customerAccountConfig();
+  const { pilot } = await searchParams;
+  const showPilotLogin = pilot === "1" && customerPilotConfig();
 
   return <main id="main" className="wrap section">
     <h1>Hjälp med inloggning</h1>
@@ -22,6 +24,7 @@ export default function CustomerLoginHelp() {
       <p>Kontakta support för hjälp. Dela aldrig lösenord eller engångskoder.</p>
       <p><Link className="text-link" href="/kontakt" prefetch={false}>Kontaktuppgifter</Link></p>
     </section>
+    {showPilotLogin && <p><a className="text-link" href="/app/konto/pilot">Tillbaka till inloggningen</a></p>}
     {config && <p><Link className="text-link" href="/app/konto/oversikt" prefetch={false}>Tillbaka till inloggningen</Link></p>}
   </main>;
 }

@@ -73,8 +73,9 @@ function accountError(code: string) {
   }
 }
 
-export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, startEmailCode, sandboxGlobalLogout }: {
+export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, startEmailCode, sandboxGlobalLogout, readOnly = false }: {
   authUrl: string; publishableKey: string; emailOtpEnabled: boolean; startEmailCode: boolean; sandboxGlobalLogout: boolean;
+  readOnly?: boolean;
 }) {
   const active = useRef<CustomerLogin | null>(null);
   const pending = useRef<{ login: CustomerLogin; factors: VerificationFactor[] } | null>(null);
@@ -738,15 +739,15 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
             onClick={() => showSessions(account)}>Visa laddningar för {account.name}</button></div>
       </li>)}</ul>}
       {products && selected && <CustomerProducts account={selected} products={products}
-        retry={() => void showProducts(selected)} requestAccess={key => void showProducts(selected, key)} />}
+        retry={() => void showProducts(selected)} requestAccess={readOnly ? undefined : key => void showProducts(selected, key)} />}
       {orders && orderAccount && <CustomerOrdersPanel selection={orders} business={orderAccount.kind === "business"}
         refresh={() => void showOrders(orderAccount)} />}
       {vehicles && vehicleAccount && <CustomerVehiclesPanel selection={vehicles}
         retry={() => void showVehicles(vehicleAccount)} loadMore={page => void showVehicles(vehicleAccount, page)} />}
       {sessions && sessionAccount && <CustomerSessionsPanel selection={sessions} open={id => void showSessions(sessionAccount, id)}
         loadMore={page => void showSessions(sessionAccount, undefined, page)} />}
-      {privateAccount && <CustomerPrivacy key={privateAccount.id} accountId={privateAccount.id} request={requestPrivacy} />}
-      {accounts && !privateAccount &&
+      {!readOnly && privateAccount && <CustomerPrivacy key={privateAccount.id} accountId={privateAccount.id} request={requestPrivacy} />}
+      {!readOnly && accounts && !privateAccount &&
         <form className="wizard-form" method="post" onSubmit={createPersonal} aria-busy={creatingPersonal}>
           <h3>Skapa privatkonto</h3>
           <label>Kontonamn<input ref={personalName} maxLength={160} required disabled={creatingPersonal} /></label>
@@ -811,6 +812,6 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
       }}>Logga in med e-postkod</button>}
     </form>}
     {message && <p className="fine" role="status">{message}</p>}
-    {!signedIn && <p><Link className="text-link" href="/app/konto/hjalp" prefetch={false}>Hjälp med inloggning</Link></p>}
+    {!signedIn && <p><Link className="text-link" href={readOnly ? "/app/konto/hjalp?pilot=1" : "/app/konto/hjalp"} prefetch={false}>Hjälp med inloggning</Link></p>}
   </section>;
 }

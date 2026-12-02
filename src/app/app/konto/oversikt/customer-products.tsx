@@ -26,7 +26,7 @@ export function CustomerProducts({ account, products, retry, requestAccess }: {
   account: CustomerAccount;
   products: ProductSelection;
   retry: () => void;
-  requestAccess: (key: RequestedProductKey) => void;
+  requestAccess?: (key: RequestedProductKey) => void;
 }) {
   const title = useRef<HTMLHeadingElement>(null);
   return <section id="account-products" aria-labelledby="account-products-title" aria-busy={products.status === "loading"}>
@@ -44,7 +44,7 @@ export function CustomerProducts({ account, products, retry, requestAccess }: {
           (offer.key !== "energy_optimization" || account.kind === "business");
         return <div key={offer.key}>
           <dt><strong>{offer.name}</strong></dt>
-          <dd>{label}{canRequest && <div><button type="button" className="button" onClick={() => {
+          <dd>{label}{canRequest && requestAccess && <div><button type="button" className="button" onClick={() => {
             title.current?.focus();
             requestAccess(offer.key);
           }}>
