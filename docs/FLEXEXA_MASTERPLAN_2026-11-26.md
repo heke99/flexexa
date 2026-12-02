@@ -172,6 +172,8 @@ Avstämningen använder projektets verifieringsinstruktioner och tidigare körjo
 
 ## Verifierad arbetsstatus
 
+Den 2 december verifierades rättningar för sessionslokal adminutloggning, omförsök av integritetsbegäran, fordonslistans sidmarkör och Stripe-testklockans fakturaperiod. Den samlade webbrevisionen är i skyddad preview. Disponerad Supabase-gren verifierade Auth, TOTP, Edge-inventering och simulatormejl med efterföljande städning. Kundprovet mot primär sandbox behöver fortfarande en identitet som kan skapas och städas där. Stripe Staging behöver testklockans hela livscykel. Dygnsprovet inväntar slutavläsning. [Drift- och provjournal](progress/limited-rollout.md)
+
 | Del | Genomfört och styrkt | Återstår före slutgodkännande |
 | --- | --- | --- |
 | 1 | Ansökningsväg, CSP och HSTS, Unicodevalidering och nyckelpaginering är i produktion. Adminvyn bekräftar utloggning först efter lyckat serversvar och ignorerar sena listsvar. [Driftjournal](progress/limited-rollout.md#utloggning-i-adminportalen) AAL2 har ett lokalt prov med officiell GoTrue och backendens RPC och Edge är aktiva. Samtliga 11 ursprungliga RLS-grupper har lokala kandidater. Förarbehörighet har passerat värdprov i sandbox och produktion. Statistikens privata nät- och signerade kvotväg har lokala prov. | Ägar- och mejlprov med verklig leverantör, positiv AAL2 med operatör, lösenordsskydd samt övriga RLS- och simulatorändringar. Statistikens kvot behöver lokalt tillgänglig AWS-läsroll, OIDC, nätprov och regional mätning före aktivering. Vercel nekade åtkomst till brandväggsutkast. |
