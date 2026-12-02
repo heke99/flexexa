@@ -381,3 +381,15 @@ På `a6a16e1` passerade återanslutningsprovet i PostgreSQL 18.6. Efter förlora
 Samma backendkandidat passerade den syntetiska operatörsmånaden med överlappande CDR-rättelse, signerad förnyelse, duplicerad webhook, extra worker och samtidiga läsningar. Rättelsen rullades tillbaka och den förseglade exportens kanoniska rader samt fakturans kredit och tillägg förblev oförändrade. Abonnemanget förlängdes exakt en gång. Dessa prov körde disponibel PostgreSQL och lokal leverantörstransport. Verkligt operatörsutdrag och förnyelse i Stripe Staging återstår. [Körkvitto](evidence/2026-12-01-reconnect-and-renewal-overlap.log)
 
 Det exakta, redan byggda kundpreviewprogrammet `7439e3f` kördes med Commerce `0654bf8` och en disponibel GoTrue- och PostgreSQL-kund. Webbläsaren visade 1 660,00 kr för betald order med förseglat avtal och dolde priser för väntande och spärrade order. En avsiktligt felaktig rad i testtransporten gav 503 med matchande korrelations-ID och `no-store`. Försök igen läste tillbaka den korrigerade listan. Främmande konto fick 403. [Körkvitto](evidence/2026-12-01-browser-orders-recovery.log)
+
+### Verifiering den 2 december 2026
+
+Dygnsprovet passerade den schemalagda toppens och återanslutningsperiodens sluttider medan körledaren och minnesvakten fortsatt rapporterade aktivitet. Efter drygt 13 timmars körning fanns ungefär 7 285 MiB kvar på testvolymen. Resultaten per rutt och period blir tillgängliga i slutrapporten. [Körstatus](../../../scratch/f01-docker-tmpfs.7nA05R/full-20261201/)
+
+Ett lokalt omprov med `7439e3f`, Commerce `0654bf8`, GoTrue och PostgreSQL visade att ett ogiltigt produktfält gav 503 och att Försök igen hämtade den riktiga licensen. Samma mobilprov visade 26 unika fordon över två sidor och verifierade att samma sidmarkör fungerar i rätt konto och avvisas i ett annat behörigt konto. Alla testposter städades. [Körkvitto](evidence/2026-12-02-customer-products-and-vehicles.log)
+
+Laddrevision `8575353` verifierade att den andra fakturan inte kan få samma hemmakredit genom att återge den första fakturans exakta kvitto-ID. Fullprisbetalning utan den gamla raden gav exakt en förlängning vid återspel. Tre nativeprov och nio lokala Stripe SDK-prov passerade. Stripe Staging-förnyelsen är fortsatt öppen.
+
+F-06 passerade med officiell GoTrue och PostgREST över HTTP i 11 lokala prov. Det omfattar två företags isolering, TOTP, återkallelse och utloggning. Värdens skrivskyddade förkontroll fann en behörig mänsklig admin, noll verifierade TOTP och noll aktiva AAL2-sessioner bland behöriga administratörer. Den fann även noll märkta testföretag och auditposter. Advisor rapporterade fortsatt avstängt läckageskydd för lösenord. [Transportprov](evidence/2026-12-02-audit-data-api-native.log) · [Auditjournal](audit-events-rls.md)
+
+Commerce readiness gav 200 och korrekt svar i både produktion och sandbox. Energy sandbox och den offentliga statistiken gav 200. Produktionscron gav 401 utan autentisering och loggade fyra lyckade schemalagda körningar på `339ef58`. AWS-anslutningen återvände till autentiseringssteget två gånger och lämnade därför ingen ny larmstatus.
