@@ -642,8 +642,9 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
       headers: { ...options.headers, "Content-Type": "application/json", ...(key ? { "Idempotency-Key": key } : {}) },
       body: JSON.stringify(body),
     });
+    const data: unknown = await response.json();
     if (active.current !== login) throw Error(expired);
-    return response;
+    return { status: response.status, ok: response.ok, data };
   }
 
   const selected = accounts?.find(account => account.id === products?.accountId);

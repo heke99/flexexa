@@ -427,6 +427,7 @@ try {
   const browser = await webdriver('/session', { capabilities: { alwaysMatch: {
     browserName: 'chrome', 'goog:chromeOptions': {
       ...(process.env.CHROME_BINARY ? { binary: process.env.CHROME_BINARY } : {}),
+      prefs: { 'download.default_directory': scratch, 'download.prompt_for_download': false },
       args: ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking', `--ignore-certificate-errors-spki-list=${certPin}`],
     }, timeouts: { pageLoad: 15000, script: 5000, implicit: 0 },
   } } });
@@ -434,6 +435,9 @@ try {
   const browserCommand = (path, body) => webdriver(session + path, body);
   const execute = (script, ...args) => browserCommand('/execute/sync', { script, args });
   const text = () => execute('return document.body.innerText;');
+  await browserCommand('/goog/cdp/execute', {
+    cmd: 'Browser.setDownloadBehavior', params: { behavior: 'allow', downloadPath: scratch },
+  });
   const foregroundAccountPage = async () => {
     assert.equal(await execute("document.dispatchEvent(new Event('visibilitychange')); return document.visibilityState;"), 'visible');
   };
@@ -536,11 +540,13 @@ try {
   await pending(async () => (await text()).includes(privacyReference));
   assert.equal(privacyCalls.length, 2);
   assert.equal(privacyCalls[0], privacyCalls[1], 'A privacy retry needs the same idempotency key');
-  await execute(`const create = URL.createObjectURL.bind(URL);
-    URL.createObjectURL = blob => { blob.text().then(text => window.profileExport = text); return create(blob); };`);
   await clickButton('Ladda ned kontouppgifter');
-  await pending(() => execute('return typeof window.profileExport === "string"'));
-  const exported = JSON.parse(await execute('return window.profileExport;'));
+  const readExport = () => readFile(join(scratch, 'flexexa-kontouppgifter.json'), 'utf8').catch(error => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  await pending(readExport);
+  const exported = JSON.parse(await readExport());
   assert.equal(exported.account.id, personal.id);
   assert.equal(exported.profile.email, 'first@example.test');
   verified.push('signed-in personal profile download and privacy reference with idempotent retry');
@@ -632,7 +638,11 @@ try {
   await pending(async () => /Logga in/.test(await text()) && !/Konto Blå/.test(await text()));
   assert.doesNotMatch(await productView(), /Konto Blå|Laddabonnemang|Energioptimering/);
   assert.deepEqual(businessCalls().map(({ method, path, actor, assurance }) => [method, path, actor, assurance]), [
-    ['GET', '/v1/accounts', 'first', 'aal1'], ['GET', productPath(personal), 'first', 'aal1'], ['GET', productPath(company), 'first', 'aal1'],
+    ['GET', '/v1/accounts', 'first', 'aal1'],
+    ['POST', `/v1/accounts/${personal.id}/privacy-requests`, 'first', 'aal1'],
+    ['POST', `/v1/accounts/${personal.id}/privacy-requests`, 'first', 'aal1'],
+    ['POST', `/v1/accounts/${personal.id}/personal-data-export`, 'first', 'aal1'],
+    ['GET', productPath(personal), 'first', 'aal1'], ['GET', productPath(company), 'first', 'aal1'],
     ['GET', productPath(personal), 'first', 'aal1'], ['GET', '/v1/accounts', 'second', 'aal1'], ['GET', '/v1/accounts', 'second', 'aal1'],
     ['GET', '/v1/accounts', 'second', 'aal1'], ['GET', '/v1/accounts', 'second', 'aal2'],
     ['GET', productPath(otherCompany), 'second', 'aal2'], ['GET', productPath(otherCompany), 'second', 'aal2'],

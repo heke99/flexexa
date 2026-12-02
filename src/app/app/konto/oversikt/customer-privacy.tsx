@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { isPrivacyRequestKind, personalProfileExport, privacyReceipt, type PrivacyRequestKind } from "@/lib/customer-privacy";
 
-type PrivacyFetch = (path: string, body: object, signal: AbortSignal, key?: string) => Promise<Response>;
+type PrivacyFetch = (path: string, body: object, signal: AbortSignal, key?: string) =>
+  Promise<{ status: number; ok: boolean; data: unknown }>;
 
 const unavailable = "Åtgärden kunde inte genomföras. Försök igen.";
 const reauthenticate = "Logga ut och logga in igen innan du försöker på nytt.";
@@ -41,10 +42,11 @@ export function CustomerPrivacy({ accountId, request }: { accountId: string; req
       const key = exporting ? undefined : (keys.current[action] ??= crypto.randomUUID());
       const response = await request(`/api/kundkonto/${accountId}/integritet/${exporting ? "utdrag" : "begaran"}`,
         exporting ? {} : { kind: action }, controller.signal, key);
-      const data = await response.json();
+      const { data } = response;
       if (controller.signal.aborted) return;
       if (!response.ok) {
-        setMessage(data?.error === "REAUTHENTICATION_REQUIRED" || data?.error === "UNAUTHENTICATED" ? reauthenticate : unavailable);
+        const error = data && typeof data === "object" && "error" in data ? data.error : null;
+        setMessage(error === "REAUTHENTICATION_REQUIRED" || error === "UNAUTHENTICATED" ? reauthenticate : unavailable);
         return;
       }
       if (exporting) {
