@@ -213,6 +213,9 @@ async function verifyInventory() {
         if (!signed) return json(401, {});
         return json(200, { id:actor, is_anonymous:false,factors:[{ id:factor,factor_type:'totp',status:'verified' }] });
       }
+      if (incoming.url === '/auth/v1/logout?scope=local' && incoming.method === 'POST') {
+        return signed ? outgoing.writeHead(204).end() : json(403, {error_code:'bad_jwt'});
+      }
       const chunks = [];
       for await (const chunk of incoming) chunks.push(chunk);
       const body = Buffer.concat(chunks);

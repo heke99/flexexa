@@ -9,7 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 const backend = process.argv[2];
 if (!backend) throw new Error("Usage: node scripts/web/verify-admin-logout.mjs CHARGING_SUBSCRIPTION_CHECKOUT");
 const { chromium } = createRequire(join(resolve(backend),"package.json"))("playwright");
-const token = "fixture.admin.session";
+const token = `fixture.${Buffer.from(JSON.stringify({ session_id: "8f7e28c9-2012-43fa-8185-f5a7273ce44a" })).toString("base64url")}.session`;
 const applicant = {
  id:"af471b5f-e100-4cfd-a799-a960e46aaf30", first_name:"Syntetisk", last_name:"Sökande", email:"logout-fixture@example.invalid",
  annual_miles:1_500, car:"Testbil", position:94, offer_group:"first_1000", marketing_consent:false,
@@ -18,6 +18,8 @@ const applicant = {
 };
 const listing = {count:94,base:93,new:1,applications:[applicant],next:null};
 let dependencyPage = listing;
+let providerLogoutStatus = 204;
+let providerLogoutCalls = 0;
 
 async function listen(server) {
  server.listen(0,"127.0.0.1");
@@ -26,6 +28,12 @@ async function listen(server) {
 }
 
 const dependency = createServer((request,response)=>{
+ if (request.method === "POST" && request.url === "/auth/v1/logout?scope=local" &&
+  request.headers.authorization === "Bearer " + token) {
+  providerLogoutCalls += 1;
+  request.resume();
+  return response.writeHead(providerLogoutStatus).end();
+ }
  const authorized = request.method === "POST" && request.url === "/functions/v1/flexexa-applications" &&
   request.headers.authorization === "Bearer " + token;
  request.resume();
@@ -52,6 +60,21 @@ try {
   await delay(100);
  }
  assert.ok(ready,"Production Next did not start");
+ const sendLogout = (origin,value) => fetch(base+"/api/admin/session",{method:"DELETE",headers:{Origin:origin,Cookie:`flexexa_admin=${value}`}});
+ const crossOrigin = await sendLogout("https://other.example.invalid",token);
+ assert.equal(crossOrigin.status,403);
+ assert.equal(crossOrigin.headers.has("set-cookie"),false);
+ for (const claims of [{}, { session_id: "00000000-0000-0000-0000-000000000000" }]) {
+  const noSession = await sendLogout(base,`fixture.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.session`);
+  assert.equal(noSession.status,200);
+  assert.equal(noSession.headers.getSetCookie().length,2);
+ }
+ assert.equal(providerLogoutCalls,0);
+ providerLogoutStatus = 503;
+ const unavailable = await sendLogout(base,token);
+ assert.equal(unavailable.status,503);
+ assert.equal(unavailable.headers.has("set-cookie"),false);
+ providerLogoutStatus = 204;
  browser = await chromium.launch({
   executablePath:process.env.CHROME_BINARY || "/usr/bin/chromium",args:["--no-sandbox","--disable-dev-shm-usage"],
  });
@@ -145,6 +168,7 @@ try {
   console.log(`${label}: legacy no-mail row displayed; malformed page rejected and retried; logout hides data and ignores delayed results.`);
   await context.close();
  }
+ assert.equal(providerLogoutCalls,3);
 } finally {
  await browser?.close();
  if(child.exitCode===null && child.signalCode===null){const stopped=once(child,"exit");child.kill();await stopped;}

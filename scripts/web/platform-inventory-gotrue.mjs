@@ -316,12 +316,28 @@ export async function verifyWithGoTrue({ origin, signingKey, settingsSecret, cha
 
     await admin.query("update public.platform_memberships set status='suspended' where id=$1", [membership]);
     assert.equal((await fetch(inventory, { headers: { Cookie: cookie } })).status, 403);
+    await admin.query("update public.platform_memberships set status='active' where id=$1", [membership]);
+    const independent = await auth('token?grant_type=password', { body: credentials });
+    assert.equal(independent.status, 200);
+    const { access_token: independentToken } = await independent.json();
+    const independentSession = claims(independentToken, 'aal1').session_id;
+    assert.notEqual(independentSession, fresh.session_id);
+    assert.equal((await fetch(inventory, { headers: { Cookie: cookie } })).status, 200);
     const logout = await request(sessionPath, { method: 'DELETE', cookie });
     assert.equal(logout.status, 200);
-    assert.ok(logout.headers.getSetCookie().every(value => value.includes('Max-Age=0')));
-    assert.equal((await auth('logout?scope=local', { token: aal2Token, method: 'POST' })).status, 204);
+    const cleared = logout.headers.getSetCookie();
+    assert.equal(cleared.length, 2);
+    assert.ok(cleared.every(value => value.includes('Max-Age=0')));
     assert.equal(await sessionRow(fresh.session_id), undefined);
+    for (const token of [primaryToken, aal2Token]) {
+      const stale = await auth('user', { token });
+      assert.equal(stale.status, 403);
+      assert.equal((await stale.json()).error_code, 'session_not_found');
+    }
     assert.equal((await fetch(inventory, { headers: { Cookie: cookie } })).status, 401);
+    assert.equal((await request(sessionPath, { method: 'DELETE', cookie })).status, 200);
+    assert.deepEqual(await sessionRow(independentSession), { user_id: actor, aal: 'aal1' });
+    assert.equal((await auth('user', { token: independentToken })).status, 200);
     await admin.query('delete from public.platform_membership_roles where platform_membership_id=$1', [membership]);
     await admin.query('delete from public.platform_memberships where id=$1', [membership]);
     await admin.query('delete from auth.users where id=$1', [actor]);
@@ -331,7 +347,7 @@ export async function verifyWithGoTrue({ origin, signingKey, settingsSecret, cha
       (select count(*)::int from auth.mfa_factors where user_id=$1) factors,
       (select count(*)::int from auth.refresh_tokens where user_id=$1::uuid::text) tokens`, [actor]);
     assert.deepEqual(remaining, { users: 0, sessions: 0, factors: 0, tokens: 0 });
-    console.log('Verified role revocation, Auth logout, stale-cookie denial and zero remaining local identity/session/factor/refresh-token rows.');
+    console.log('Verified role revocation, Next logout denies both current Auth tokens, repeated logout preserves a separate session, and no local Auth fixtures remain.');
   } finally {
     await stop(next);
   }

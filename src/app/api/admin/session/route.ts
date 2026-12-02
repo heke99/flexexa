@@ -3,6 +3,7 @@ import {NextResponse} from "next/server";
 import {adminCookieOptions,adminInventoryCookie} from "@/domains/applications/admin-mfa";
 import {randomUUID} from "node:crypto";
 import {JsonRequestError,readBoundedJson} from "@/lib/bounded-json-request";
+import {isCustomerResourceId} from "@/lib/customer-accounts";
 import {settings,adminRpc,isAdminAccessToken,validOrigin,ApplicationError,reportApplicationFailure,limitedApplicationResponse,readEmailReceipt} from "@/domains/applications/server";
 export const maxDuration=60;
 
@@ -104,7 +105,48 @@ export async function POST(request:Request){
   return NextResponse.json({error:message,requestId},{status:safe.status,headers});
  }
 }
-export async function DELETE(request:Request){if(!validOrigin(request))return NextResponse.json({error:"Nekad åtkomst"},{status:403});const response=NextResponse.json({ok:true});response.cookies.set("flexexa_admin","",{httpOnly:true,secure:true,sameSite:"strict",path:"/api/admin",maxAge:0});response.cookies.set(adminInventoryCookie,"",{...adminCookieOptions,maxAge:0});return response;}
+function hasScopedLogoutSession(token: unknown): token is string {
+ if (!isAdminAccessToken(token)) return false;
+ try {
+  // GoTrue can fall back to global logout without a session claim. It still verifies the token.
+  const claims = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8"));
+  return isCustomerResourceId(claims?.session_id);
+ } catch {
+  return false;
+ }
+}
+
+export async function DELETE(request: Request) {
+ const headers = { ...loginHeaders, Vary: "Cookie" };
+ if (!validOrigin(request)) return NextResponse.json({ error: "Nekad åtkomst" }, { status: 403, headers });
+ try {
+  const token = (await cookies()).get("flexexa_admin")?.value;
+  if (hasScopedLogoutSession(token)) {
+   const { url, key } = settings();
+   const result = await requestAdminDependency(url + "/auth/v1/logout?scope=local", {
+    method: "POST", headers: { apikey: key, Authorization: "Bearer " + token },
+    cache: "no-store", signal: AbortSignal.timeout(8000),
+   }, "AUTH");
+   if (result.status === 429) throw limitedApplicationResponse(result);
+   if (result.status !== 204) {
+    const body = result.status === 401 || result.status === 403 ? await result.json().catch(() => null) : null;
+    if (!["bad_jwt", "session_not_found", "user_not_found"].includes(body?.error_code)) {
+     throw new ApplicationError("AUTH_LOGOUT_UNAVAILABLE", 503);
+    }
+   }
+  }
+  const response = NextResponse.json({ ok: true }, { headers });
+  response.cookies.set("flexexa_admin", "", { ...adminCookieOptions, maxAge: 0 });
+  response.cookies.set(adminInventoryCookie, "", { ...adminCookieOptions, maxAge: 0 });
+  return response;
+ } catch (error) {
+  const { failure, requestId, headers: responseHeaders } = reportApplicationFailure("admin_logout", error);
+  responseHeaders.set("Vary", "Cookie");
+  return NextResponse.json({ error: "Utloggningen kunde inte bekräftas.", requestId }, {
+   status: failure.status, headers: responseHeaders,
+  });
+ }
+}
 
 export async function PATCH(request: Request) {
  const headers = { "Cache-Control": "private, no-store" };
