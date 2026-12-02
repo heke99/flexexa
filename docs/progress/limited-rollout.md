@@ -7,7 +7,7 @@ Första omgången omfattar högst ett godkänt företag per produktkombination o
 3. Anslut en registrerad partners verkliga OAuth-klient till pilotkontot. Verifiera att ett uttryckligt mandat via `/v1/accounts/{accountId}/partner-consents` begränsar partnern till valda fordon och scopes. Kontrollera ett tillåtet anrop, ett anrop mot fel företag och ett försök utanför beviljat scope. Referensklienten finns i laddbackendens `examples/partner-client.mjs`.
 4. Återkalla pilotmandatet och verifiera att nya partneranrop nekas och att tidigare köat arbete inte får ny effekt. Vid fel, återkalla de produkttilldelningar pilotprovet skapade och kontrollera att övriga rättigheter fortfarande fungerar. Spara tid, utfall och korrelations-ID utan token eller personuppgifter.
 
-R57:s hanterade återställningsövning är senarelagd för den begränsade utrullningen. Det pågående dygnsprovet med 12 000 fordon hör till underlaget för breddlansering. Enode och den fysiska laddpiloten är senarelagda. [Beslut](../DECISIONS.md) · [Byggordning](../FLEXEXA_REVISED_BUILD_ORDER_2026-11-22.md)
+R57:s hanterade återställningsövning är senarelagd för den begränsade utrullningen. Dygnsprovet med 12 000 fordon hör till underlaget för breddlansering. Körningen den 1–2 december stoppades av minnesvakten efter 21 timmar och fem minuter och behöver köras om. Enode och den fysiska laddpiloten är senarelagda. [Beslut](../DECISIONS.md) · [Byggordning](../FLEXEXA_REVISED_BUILD_ORDER_2026-11-22.md)
 
 ## Lokal verifiering 2026-11-23
 
@@ -447,3 +447,16 @@ Commerce `0654bf8` publicerades via CloudFormation-plan `f08-0654bf8-prod-api-on
 I det inloggade produktionsprovet såg två sessioner samma testsessionslista. Ett uttryckligt återkallelseanrop spärrade båda gamla åtkomst- och refresh-token. Ny inloggning fungerade. Riktad återläsning visade tre återkallade applikationssessioner efter löpande städning av sessionsprovet. Testidentiteten skapade inget konto, medlemskap eller köp. Samtliga 34 kontrollräkningar var noll efter städning. Föregående API-paket är `production/commerce-ca6cf18-9aa34375eee59e97.zip`. [Commerce-release](evidence/2026-12-02-production-commerce-sessions.log)
 
 Kundkoden från den värdtestade `5f3293f` publicerades på den avgränsade webbversionen `1a9cdfd` i Vercel `dpl_Hy5FFHExmqKqZCFwjksm5Gbdzec2`. Samtliga 151 lokala tester passerade utan hopp. Förhandsversionen matchade 105 byggfiler, visade kundinloggningen och nekade oinloggat konto-API. Produktionen matchade samma 105 filer på båda domänerna. Produktionsprovet verifierade tre portalomdirigeringar och 11 stängda kundoperationer. Kundflaggan gäller alla besökare vid aktivering. En avgränsad pilot behöver ett utpekat urval före kundaktivering. Återgång för den aktuella webbreleasen är `dpl_AFxSq2cyqbDRJGRaBzTj6c8sQ8cT`. [Kundrelease](evidence/2026-12-02-production-customer-code.log)
+
+
+## Avgränsad kundpilot i produktion 2026-12-02
+
+[Den separata kundpiloten](https://www.flexexa.com/app/konto/pilot) kör webbversion `25c92fc` med Commerce `0654bf8`. Två syntetiska privatkonton är bundna till var sin verifierad Auth-identitet och ett aktuellt ägarmedlemskap. Inloggning sker med lösenord. Kontona har inga fordon, laddningar, beställningar eller abonnemang. Den vanliga kundportalen går fortsatt via `ladda.flexexa.com`.
+
+Kund-API:t verifierar inloggningen för varje anrop och begränsar den till den utpekade kontoposten. Commerce kontrollerar medlemskapet oberoende. Piloten kan läsa kontot, fordon, laddningar, produkter och beställningar. Kontoskapande, produktbegäran, integritetsåtgärder, köp och global utloggning är stängda. Varje ordinarie utloggning avslutar den aktuella sessionen.
+
+174 lokala tester, typkontroll, lint och produktionsbygge passerade. Vercel verifierade 106 av 106 källfiler i både skyddad preview `dpl_DFRZd4QZ3PBHiBrg82q7PVAxxhFo` och produktion `dpl_6NYoFLLBDMAApps7DJTrWG1YNxos`. HTTPS-proven bekräftade att båda ägarna kunde läsa sitt eget konto och nekades åtkomst till det andra. En verifierad kontrollidentitet utanför piloten nekades. Ett återkallat sessionsbevis gav 401. Mobil Chromium visade den tomma laddhistoriken, produktvyn och ordinarie utloggning. Båda produktionsdomänernas routing, adminskydd och stängda partnererbjudanden verifierades.
+
+Kontrollidentiteten och testsessionerna rensades. En separat databasavläsning bekräftade två kvarvarande pilotägare, noll testtoken och noll rader för kontrollidentiteten i Auth och Commerce. De tillfälliga previewlänkarna återkallades. Sju grenspecifika värden skrevs över och testgrenen togs bort. [Verifieringslogg](evidence/2026-12-02-production-customer-reader-pilot.log)
+
+Produktionspiloten styrs av `FLEXEXA_CUSTOMER_PILOT_ENABLED`. Den äldre `FLEXEXA_CUSTOMER_ACCOUNT_PREVIEW` är avstängd i projektets produktionskonfiguration. Vid återgång ska pilotflaggan stängas för kommande byggen och den verifierade, stängda distributionen `dpl_Hy5FFHExmqKqZCFwjksm5Gbdzec2` återställas för omedelbar effekt.
