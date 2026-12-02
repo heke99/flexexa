@@ -147,7 +147,7 @@ export async function startGoTrue(binary, { admin, password, port }) {
   }
 }
 
-function totp(secret, counter) {
+export function totp(secret, counter) {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
   let accumulator = 0;
   let bits = 0;

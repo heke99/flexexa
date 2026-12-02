@@ -53,3 +53,20 @@ Lokala nativeprov kör verifieringsfilen före och efter tillämpning, avvisar f
 Förkontrollen på `flexexa-dev` läste PostgreSQL 17.6 och båda ursprungliga SELECT-policyerna. Tabellen hade RLS aktiverad. Rollen `authenticated` hade SELECT-grant och `anon` saknade läsgrant. Den avsedda provmarkeringen saknade aktiva testföretag, medlemskap och auditposter. Katalogen visade en aktiv mänsklig plattformsadministratör, noll sådana administratörer med verifierad TOTP och noll med aktiv AAL2-session. Enbart rollerna i katalogen räcker därför för förkontrollen. Ett positivt autentiserat värdprov kräver redan hanterade disponibla användare, tenantunderlag och en giltig AAL2-session. [Skrivskyddad förkontroll](../../supabase/rehearsals/audit-read-preflight.sql)
 
 SQL-filen returnerar policy- och grantmetadata samt antal. Kör den i en skrivskyddad transaktion med den godkända underhållsanslutningen. Lokal PostgreSQL 17.6 och 18.6 verifierade sju prov vardera, inklusive att en utgången AAL2-session försvinner ur förkontrollens antal och att lokala RLS-claims kan provas separat. RLS-repetitionen används först när de godkända testförutsättningarna är uppfyllda. Inga värddata eller Auth-inställningar ändrades. [Nativeprov](../../scripts/quality/audit-events-rls-native.test.mjs)
+
+### Lokalt transportprov med GoTrue och PostgREST
+
+Det lokala provet kör PostgreSQL 17.6 med officiell GoTrue 2.199.0 och PostgREST 16.6 på loopback. PostgREST ansluter med en begränsad databasroll som kan växla till `anon` och `authenticated`. Faktiska GoTrue-token passerar HTTP och PostgRESTs signaturkontroll. De två företagen ser varsin auditpost. Plattformsaktören ser inget på AAL1 och får se plattformsposten efter verifierad TOTP i samma session. Proven nekar anonym läsning, ogiltig signatur och direkt ändring av auditposter. Återkallat medlemskap, borttagen plattformsbehörighet och GoTrue-utloggning ändrar resultatet även med tidigare utfärdade token. Matrisen körs med ursprungliga, sammanslagna och återställda policyer. [HTTP-prov](../../scripts/quality/audit-events-data-api-native.test.mjs)
+
+Kör följande med laddrepoets testberoenden och de officiella Linux-binärerna installerade. GoTrue-binären behöver sitt medföljande `migrations/`. PostgREST-arkivets SHA-256 är `335ea29f00145705fb569b1268b9c8e53d062f8f6f9188192e92ea3781d2dca1`. [GoTrue 2.199.0](https://github.com/supabase/auth/releases/tag/v2.199.0) · [PostgREST 16.6](https://github.com/PostgREST/postgrest/releases/tag/v16.6)
+
+```sh
+FLEXEXA_CHARGING_CHECKOUT=/lokal/checkout/med/testberoenden \
+FLEXEXA_GOTRUE_BINARY=/lokal/sökväg/auth \
+FLEXEXA_POSTGREST_BINARY=/lokal/sökväg/postgrest \
+nice -n 15 node --test --test-concurrency=1 \
+  scripts/quality/audit-events-data-api-native.test.mjs \
+  scripts/quality/audit-events-rls-native.test.mjs
+```
+
+Omkörningen den 2 december gav 11 godkända prov utan hopp. GoTrue tillämpar sina egna Auth-migreringar. Tenant-, RBAC- och audit-fixturerna använder fortfarande lokala projektioner och de lästa policyhjälparna. Hosted Supabase-gateway, det driftsatta PostgREST-paketet och slutprovet med behöriga värdidentiteter återstår.

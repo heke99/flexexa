@@ -1,41 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-
-async function localPostgres(checkout, run) {
-  const requireBackend = createRequire(join(resolve(checkout), 'package.json'));
-  const { Client } = requireBackend('pg');
-  const { default: EmbeddedPostgres } = await import(requireBackend.resolve('embedded-postgres'));
-  const socket = createServer().listen(0, '127.0.0.1');
-  await once(socket, 'listening');
-  const { port } = socket.address();
-  await new Promise(done => socket.close(done));
-  const scratch = await mkdtemp(join(tmpdir(), 'audit-events-f06-'));
-  const password = randomUUID();
-  const cluster = new EmbeddedPostgres({ databaseDir: join(scratch, 'db'), user: 'postgres', password, port,
-    postgresFlags: ['-h', '127.0.0.1'], onLog: () => {}, onError: () => {} });
-  const db = new Client({ host: '127.0.0.1', port, database: 'postgres', user: 'postgres', password });
-  let started = false;
-  try {
-    await cluster.initialise();
-    await cluster.start();
-    started = true;
-    await db.connect();
-    await run(db);
-  } finally {
-    try { await db.end(); }
-    finally {
-      if (started) await cluster.stop();
-      await rm(scratch, { recursive: true, force: true });
-    }
-  }
-}
+import { localPostgres } from './test-support/audit-events-local-postgres.mjs';
 
 async function setup(db) {
   const tenant = kind => ({ id: randomUUID(), org: randomUUID(), role: randomUUID(), action: 'tenant-' + kind });
@@ -98,6 +65,9 @@ test('F-06 audit policy consolidation preserves two tenant and platform authorit
   const candidate = await readFile(new URL('../../supabase/rehearsals/consolidate-audit-read.sql', import.meta.url), 'utf8');
   const roleProbe = await readFile(new URL('../../supabase/rehearsals/verify-audit-read-roles.sql', import.meta.url), 'utf8');
   const preflightSQL = await readFile(new URL('../../supabase/rehearsals/audit-read-preflight.sql', import.meta.url), 'utf8');
+  for (const name of ['audit-events-auth-bootstrap.sql', 'audit-events-auth-projection.sql']) {
+    await db.query(await readFile(new URL('./test-support/' + name, import.meta.url), 'utf8'));
+  }
   await db.query(fixture);
   t.diagnostic(`PostgreSQL ${(await db.query('SHOW server_version')).rows[0].server_version}`);
   const { a, b, platform, permission, tenantA, tenantB, admin, dual, service, outsider } = await setup(db);
