@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { setImmediate as yieldLoop, setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { enduranceStorageGuard, projectEnduranceStorage } from './capacity-endurance.mjs';
 import { capacityIdentity } from './capacity-identity.mjs';
 import { httpSamplesMeetThresholds, measureMixedReads } from './capacity-mixed-routes.mjs';
@@ -17,6 +20,67 @@ import { prepareEnduranceBilling } from './capacity-endurance-billing.mjs';
 import { prepareCapacityPlanWorkerRehearsals } from './capacity-plan-worker-rehearsal.mjs';
 
 const unpack = token => JSON.parse(Buffer.from(token.split('.')[1], 'base64url'));
+
+test('full endurance readback verifies report completeness and actual telemetry independently of aggregate receipts', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'capacity-readback-'));
+  const program = fileURLToPath(new URL('./capacity-endurance-readback.mjs', import.meta.url));
+  const revision = 'a'.repeat(40);
+  const route = { withinProposedThresholds: true, wrongPayload: 0, unauthorizedSuccess: 0 };
+  const sources = { normal_observation: 19_734_000, peak_observation: 360_000, reconnect_observation: 12_000 };
+  const correct = {
+    scope: 'local_loopback_native_postgres', phase: 'endurance', scenario: 'concentrated',
+    revision, fixtureVehicles: 12_000, readThresholdsPassed: true,
+    endurance: {
+      scheduleCompleted: true, reconnect: { additionalEvents: 12_000 },
+      storagePlan: { fitsStorageBudget: true }, storage: { stopReason: null },
+      planWorkload: { allIntervalsCompleted: true }, reportWorkload: { allReportsCompleted: true },
+      operatorCdrWorkload: { allImportsCompleted: true }, billingWorkload: { allBillingCompleted: true },
+    },
+    readSamples: [{ scheduledSeconds: 86_400, plannedRequests: 8_760_000, requests: 8_760_000, admitted: 8_760_000,
+      routeSamples: [route], routeSamplesByPhase: { normal: [route], peak: [route] } }],
+    telemetry: {
+      samples: [{ scheduledSeconds: 86_400, planned: 20_106_000, scheduled: 20_106_000,
+        committed: 20_106_000, allObservationsCommitted: true, committedBySource: sources }],
+      reconciliation: { incorrectRows: 0, storedEnergyWh: 123, expectedEnergyWh: 123,
+        history: { available: true, observations: 20_106_003, exactReplayDeduplicated: true, lateObservationRetained: true,
+          conflictingReplayExcluded: true } },
+    },
+  };
+  async function check(report, change = {}) {
+    const text = JSON.stringify(report) + '\n';
+    await writeFile(join(directory, 'native.jsonl'), text);
+    await writeFile(join(directory, 'final.json'), JSON.stringify({
+      status: 'finished', dockerExit: 0, guardStopReason: null, elapsedSeconds: 86_410,
+      reportBytes: Buffer.byteLength(text), ...change,
+    }));
+    const child = spawnSync(process.execPath, [program, directory, revision], { encoding: 'utf8' });
+    assert.equal(child.stderr, '');
+    return { exit: child.status, result: JSON.parse(child.stdout) };
+  }
+  try {
+    const passed = await check(correct);
+    assert.equal(passed.exit, 0);
+    assert.equal(passed.result.accepted, true);
+    assert.deepEqual(passed.result.reportedTelemetryBySource, sources);
+    const wrongSource = structuredClone(correct);
+    wrongSource.telemetry.samples[0].committedBySource.normal_observation += 1;
+    wrongSource.telemetry.samples[0].committedBySource.reconnect_observation -= 1;
+    const wrongHistory = structuredClone(correct);
+    wrongHistory.telemetry.reconciliation.history.observations -= 1;
+    for (const [report, status, failure] of [
+      [wrongSource, {}, 'TELEMETRY_BY_SOURCE'], [wrongHistory, {}, 'TELEMETRY_HISTORY_TOTAL'],
+      [correct, { reportBytes: 1 }, 'FINAL_REPORT_INTEGRITY'],
+      [correct, { elapsedSeconds: 86_399 }, 'FINAL_REPORT_INTEGRITY'],
+    ]) {
+      const { exit, result } = await check(report, status);
+      assert.equal(exit, 2);
+      assert.equal(result.accepted, false);
+      assert.deepEqual(result.failures, [failure]);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test('billing workload refuses external and non-fixture PostgreSQL before creating any role', async () => {
   const urls = [
