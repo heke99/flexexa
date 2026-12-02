@@ -9,7 +9,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { enduranceStorageGuard, projectEnduranceStorage } from './capacity-endurance.mjs';
 import { capacityIdentity } from './capacity-identity.mjs';
-import { httpSamplesMeetThresholds, measureMixedReads } from './capacity-mixed-routes.mjs';
+import { httpSamplesMeetThresholds, measureMixedReads, mixedReadRouteContract } from './capacity-mixed-routes.mjs';
 import { capacityTimings } from './capacity-timings.mjs';
 import { capacityAdmission } from './capacity-admission.mjs';
 import { capacityLoadSchedule, capacityTelemetrySchedule, enduranceReconnect, enduranceSegments } from './capacity-load-schedule.mjs';
@@ -25,7 +25,17 @@ test('full endurance readback verifies report completeness and actual telemetry 
   const directory = await mkdtemp(join(tmpdir(), 'capacity-readback-'));
   const program = fileURLToPath(new URL('./capacity-endurance-readback.mjs', import.meta.url));
   const revision = 'a'.repeat(40);
-  const route = { withinProposedThresholds: true, wrongPayload: 0, unauthorizedSuccess: 0 };
+  const routeContract = mixedReadRouteContract();
+  const routes = total => routeContract.map(({ key, route, expectedStatus, expectedError }, index) => {
+    const attempts = index === 0 ? total - routeContract.length + 1 : 1;
+    return { key, route, expectedStatus, expectedError, attempts, dropped: 0,
+      statuses: { [expectedStatus]: attempts }, expectedOutcomes: attempts, unexpectedOutcomes: 0,
+      wrongPayload: 0, unauthorizedSuccess: 0,
+      ...(expectedError ? { errorCodes: { [expectedError]: attempts } } : { p95Ms: 1, p99Ms: 2 }) };
+  });
+  const admission = count => ({ planned: count, scheduled: count, admitted: count, finished: count, dropped: 0, unreached: 0 });
+  const completed = { cadenceSeconds: 43_200, planned: 2, attempted: 2, completed: 2, missed: 0,
+    unreached: 0, failedStage: null };
   const sources = { normal_observation: 19_734_000, peak_observation: 360_000, reconnect_observation: 12_000 };
   const correct = {
     scope: 'local_loopback_native_postgres', phase: 'endurance', scenario: 'concentrated',
@@ -33,11 +43,16 @@ test('full endurance readback verifies report completeness and actual telemetry 
     endurance: {
       scheduleCompleted: true, reconnect: { additionalEvents: 12_000 },
       storagePlan: { fitsStorageBudget: true }, storage: { stopReason: null },
-      planWorkload: { allIntervalsCompleted: true }, reportWorkload: { allReportsCompleted: true },
-      operatorCdrWorkload: { allImportsCompleted: true }, billingWorkload: { allBillingCompleted: true },
+      planWorkload: { cadenceSeconds: 43_200, plannedIntervals: 2, submitted: 2, completed: 2,
+        missedIntervals: 0, failedStage: null, scheduledComplete: true, allIntervalsCompleted: true },
+      reportWorkload: { ...completed, accepted: 2, expectedDenials: 2, observedDenials: 2, allReportsCompleted: true },
+      operatorCdrWorkload: { ...completed, reconciled: true, allImportsCompleted: true },
+      billingWorkload: { ...completed, accepted: 4, processed: 4, denied: 2, failureStates: 2, paidStates: 2,
+        replays: 2, inbox: { total: 4, processed: 4, invalid: 0 }, reconciled: true, allBillingCompleted: true },
     },
     readSamples: [{ scheduledSeconds: 86_400, plannedRequests: 8_760_000, requests: 8_760_000, admitted: 8_760_000,
-      routeSamples: [route], routeSamplesByPhase: { normal: [route], peak: [route] } }],
+      finished: 8_760_000, admissionByPhase: { normal: admission(8_580_000), peak: admission(180_000) },
+      routeSamples: routes(8_760_000), routeSamplesByPhase: { normal: routes(8_580_000), peak: routes(180_000) } }],
     telemetry: {
       samples: [{ scheduledSeconds: 86_400, planned: 20_106_000, scheduled: 20_106_000,
         committed: 20_106_000, allObservationsCommitted: true, committedBySource: sources }],
@@ -62,13 +77,28 @@ test('full endurance readback verifies report completeness and actual telemetry 
     assert.equal(passed.exit, 0);
     assert.equal(passed.result.accepted, true);
     assert.deepEqual(passed.result.reportedTelemetryBySource, sources);
+    assert.equal((await check({ ...correct, scenario: 'distributed' })).exit, 0);
     const wrongSource = structuredClone(correct);
     wrongSource.telemetry.samples[0].committedBySource.normal_observation += 1;
     wrongSource.telemetry.samples[0].committedBySource.reconnect_observation -= 1;
     const wrongHistory = structuredClone(correct);
     wrongHistory.telemetry.reconciliation.history.observations -= 1;
+    const missingWh = structuredClone(correct);
+    delete missingWh.telemetry.reconciliation.expectedEnergyWh;
+    delete missingWh.telemetry.reconciliation.storedEnergyWh;
+    const missingRoute = structuredClone(correct);
+    missingRoute.readSamples[0].routeSamplesByPhase.peak.pop();
+    const missingPhase = structuredClone(correct);
+    delete missingPhase.readSamples[0].routeSamplesByPhase.normal;
+    const missingPlanCounts = structuredClone(correct);
+    missingPlanCounts.endurance.planWorkload = { allIntervalsCompleted: true };
+    const inconsistentBilling = structuredClone(correct);
+    inconsistentBilling.endurance.billingWorkload.inbox.processed -= 1;
     for (const [report, status, failure] of [
       [wrongSource, {}, 'TELEMETRY_BY_SOURCE'], [wrongHistory, {}, 'TELEMETRY_HISTORY_TOTAL'],
+      [missingWh, {}, 'TELEMETRY_READBACK'], [missingRoute, {}, 'HTTP_THRESHOLDS'],
+      [missingPhase, {}, 'HTTP_THRESHOLDS'], [missingPlanCounts, {}, 'PLAN_JOBS'],
+      [inconsistentBilling, {}, 'BILLING_JOBS'],
       [correct, { reportBytes: 1 }, 'FINAL_REPORT_INTEGRITY'],
       [correct, { elapsedSeconds: 86_399 }, 'FINAL_REPORT_INTEGRITY'],
     ]) {

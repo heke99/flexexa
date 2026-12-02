@@ -149,6 +149,13 @@ const routes = {
     build: () => ({ resource: '/v1/platform/product-access/accounts' }) },
 };
 
+export function mixedReadRouteContract() {
+  return Object.entries({ ...routes, ...roamingRoutes }).map(([key, { route, denied }]) => ({
+    key, route: `GET ${route}`, expectedStatus: denied?.[0] ?? 200,
+    ...(denied ? { expectedError: denied[1] } : {}),
+  }));
+}
+
 export function httpSamplesMeetThresholds(samples) {
   const passes = routes => routes.every(route => route.accessChecksPassed ?? route.withinProposedThresholds);
   return samples.every(sample => sample.routeSamples

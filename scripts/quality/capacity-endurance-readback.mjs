@@ -1,12 +1,51 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { capacityLoadSchedule, capacityTelemetrySchedule, enduranceReconnect, enduranceSegments } from './capacity-load-schedule.mjs';
-import { httpSamplesMeetThresholds } from './capacity-mixed-routes.mjs';
+import { mixedReadRouteContract } from './capacity-mixed-routes.mjs';
 import { profile } from './capacity-profile.mjs';
 
 const [directory, revision] = process.argv.slice(2);
 if (process.argv.length !== 4 || !/^[a-f0-9]{40}$/.test(revision)) {
   throw Error('Usage: node scripts/quality/capacity-endurance-readback.mjs <run-directory> <charging-revision>');
+}
+
+const isCount = value => Number.isSafeInteger(value) && value >= 0;
+const routeContract = mixedReadRouteContract();
+
+function validRoutes(rows, planned, admitted) {
+  if (!Array.isArray(rows) || rows.length !== routeContract.length) return false;
+  const byKey = new Map(rows.map(row => [row?.key, row]));
+  const valid = routeContract.every(({ key, route, expectedStatus, expectedError }) => {
+    const row = byKey.get(key);
+    if (!row || row.route !== route || row.expectedStatus !== expectedStatus || row.expectedError !== expectedError
+      || ![row.attempts, row.dropped, row.expectedOutcomes, row.unexpectedOutcomes].every(isCount)
+      || row.attempts === 0 || !row.statuses || typeof row.statuses !== 'object' || Array.isArray(row.statuses)
+      || !Object.values(row.statuses).every(isCount)
+      || Object.values(row.statuses).reduce((sum, count) => sum + count, 0) + row.dropped !== row.attempts
+      || row.expectedOutcomes + row.unexpectedOutcomes !== row.attempts
+      || row.expectedOutcomes > (row.statuses[expectedStatus] ?? 0)
+      || row.wrongPayload !== 0 || row.unauthorizedSuccess !== 0) return false;
+    if (expectedError) {
+      return row.unexpectedOutcomes === 0 && row.errorCodes?.[expectedError] === row.attempts;
+    }
+    return Number.isFinite(row.p95Ms) && row.p95Ms >= 0 && row.p95Ms <= profile.thresholds.criticalReadP95Ms
+      && Number.isFinite(row.p99Ms) && row.p99Ms >= row.p95Ms
+      && row.unexpectedOutcomes / row.attempts <= profile.thresholds.criticalReadUnexpectedErrorRatioMax;
+  });
+  return valid && rows.reduce((sum, row) => sum + row.attempts, 0) === planned
+    && rows.reduce((sum, row) => sum + row.attempts - row.dropped, 0) === admitted;
+}
+
+function expectedIntervals(workload, duration) {
+  const cadence = workload?.cadenceSeconds;
+  return Number.isInteger(cadence) && cadence >= 3 && cadence <= duration ? Math.ceil(duration / cadence) : 0;
+}
+
+function completedWorkload(workload, duration, completionFlag) {
+  const expected = expectedIntervals(workload, duration);
+  return expected > 0 && workload[completionFlag] === true && workload.failedStage === null
+    && workload.planned === expected && workload.attempted === expected && workload.completed === expected
+    && workload.missed === 0 && workload.unreached === 0;
 }
 
 async function read(name) {
@@ -30,7 +69,8 @@ if (statusText === null) {
   const duration = profile.load.enduranceSeconds;
   const segments = enduranceSegments(duration);
   const reconnect = enduranceReconnect(segments);
-  const expectedHttp = capacityLoadSchedule(segments, 'apiRequestsPerSecond').planned;
+  const httpSchedule = capacityLoadSchedule(segments, 'apiRequestsPerSecond');
+  const expectedHttp = httpSchedule.planned;
   const telemetrySchedule = capacityTelemetrySchedule(segments, reconnect);
   const expectedTelemetry = telemetrySchedule.planned;
   const telemetryBySource = {};
@@ -50,31 +90,54 @@ if (statusText === null) {
   requireCheck(status.status === 'finished' && status.dockerExit === 0 && status.guardStopReason === null, 'SUPERVISOR');
   requireCheck(Number.isInteger(status.elapsedSeconds) && status.elapsedSeconds >= duration
     && status.reportBytes === Buffer.byteLength(nativeText) && status.reportBytes > 0, 'FINAL_REPORT_INTEGRITY');
-  requireCheck(rows.length === 1 && result?.scenario === 'concentrated' && result.revision === revision &&
+  requireCheck(rows.length === 1 && ['concentrated', 'distributed'].includes(result?.scenario) && result.revision === revision &&
     result.fixtureVehicles === profile.vehicleCapacityMinimum, 'CANDIDATE_SCOPE');
   requireCheck(load?.scheduleCompleted === true && http?.scheduledSeconds === duration &&
     telemetry?.scheduledSeconds === duration && load.reconnect?.additionalEvents === reconnect.additionalEvents, 'SCHEDULE');
-  requireCheck(http?.plannedRequests === expectedHttp && http.requests === expectedHttp, 'HTTP_TOTAL');
-  requireCheck(result?.readThresholdsPassed === true && ['normal', 'peak'].every(phase =>
-    http?.routeSamplesByPhase?.[phase]?.length > 0) && httpSamplesMeetThresholds(result.readSamples), 'HTTP_THRESHOLDS');
-  requireCheck(http?.routeSamples?.length > 0 && http.routeSamples.every(route =>
-    route.wrongPayload === 0 && route.unauthorizedSuccess === 0), 'HTTP_ACCESS_AND_PAYLOADS');
+  requireCheck(result?.readSamples?.length === 1 && http?.plannedRequests === expectedHttp && http.requests === expectedHttp
+    && isCount(http.admitted) && http.admitted <= expectedHttp && http.finished === http.admitted, 'HTTP_TOTAL');
+  requireCheck(result?.readThresholdsPassed === true && validRoutes(http?.routeSamples, expectedHttp, http?.admitted)
+    && Object.keys(http?.routeSamplesByPhase ?? {}).length === 2
+    && Object.keys(http?.admissionByPhase ?? {}).length === 2
+    && ['normal', 'peak'].every(phase => {
+      const expected = httpSchedule.windows.filter(window => window.phase === phase)
+        .reduce((sum, window) => sum + window.planned, 0);
+      const counts = http?.admissionByPhase?.[phase];
+      return counts?.planned === expected && counts.scheduled === expected && counts.unreached === 0
+        && isCount(counts.admitted) && isCount(counts.dropped) && counts.admitted + counts.dropped === expected
+        && counts.finished === counts.admitted && validRoutes(http.routeSamplesByPhase[phase], expected, counts.admitted);
+    })
+    && http.admissionByPhase.normal.admitted + http.admissionByPhase.peak.admitted === http.admitted, 'HTTP_THRESHOLDS');
   requireCheck(telemetry?.planned === expectedTelemetry && telemetry.scheduled === expectedTelemetry &&
     telemetry.committed === expectedTelemetry && telemetry.allObservationsCommitted === true, 'TELEMETRY_TOTAL');
   requireCheck(telemetry?.committedBySource && Object.keys(telemetry.committedBySource).length === Object.keys(telemetryBySource).length
     && Object.entries(telemetryBySource).every(([source, count]) => telemetry.committedBySource[source] === count),
   'TELEMETRY_BY_SOURCE');
-  requireCheck(reconciled?.incorrectRows === 0 && reconciled.storedEnergyWh === reconciled.expectedEnergyWh &&
+  requireCheck(reconciled?.incorrectRows === 0 && isCount(reconciled.storedEnergyWh)
+    && reconciled.storedEnergyWh === reconciled.expectedEnergyWh &&
     reconciled.history?.available === true && reconciled.history.exactReplayDeduplicated === true &&
     reconciled.history.lateObservationRetained === true && reconciled.history.conflictingReplayExcluded === true, 'TELEMETRY_READBACK');
   // The native refresh precheck reconciles its initial, retained late, and current observation separately.
   requireCheck(reconciled?.history?.observations === expectedTelemetry + 3, 'TELEMETRY_HISTORY_TOTAL');
   requireCheck(load?.storagePlan?.fitsStorageBudget === true && load.storage?.stopReason === null &&
     !load.readbackError, 'STORAGE_AND_READBACK');
-  requireCheck(load?.planWorkload?.allIntervalsCompleted === true, 'PLAN_JOBS');
-  requireCheck(load?.reportWorkload?.allReportsCompleted === true, 'REPORTS');
-  requireCheck(load?.operatorCdrWorkload?.allImportsCompleted === true, 'OPERATOR_CDR');
-  requireCheck(load?.billingWorkload?.allBillingCompleted === true, 'BILLING_JOBS');
+  const plan = load?.planWorkload;
+  const planned = expectedIntervals(plan, duration);
+  requireCheck(planned > 0 && plan.plannedIntervals === planned && plan.submitted === planned && plan.completed === planned
+    && plan.missedIntervals === 0 && plan.failedStage === null && plan.scheduledComplete === true
+    && plan.allIntervalsCompleted === true, 'PLAN_JOBS');
+  requireCheck(completedWorkload(load?.reportWorkload, duration, 'allReportsCompleted')
+    && load.reportWorkload.accepted === load.reportWorkload.completed
+    && load.reportWorkload.expectedDenials === 2 && load.reportWorkload.observedDenials === 2, 'REPORTS');
+  requireCheck(completedWorkload(load?.operatorCdrWorkload, duration, 'allImportsCompleted')
+    && load.operatorCdrWorkload.reconciled === true, 'OPERATOR_CDR');
+  const billing = load?.billingWorkload;
+  requireCheck(completedWorkload(billing, duration, 'allBillingCompleted') && billing.reconciled === true
+    && billing.denied === 2 && isCount(billing.accepted) && isCount(billing.processed)
+    && billing.accepted === 2 * billing.completed && billing.processed === billing.accepted
+    && billing.failureStates === billing.completed && billing.paidStates === billing.completed && billing.replays === billing.completed
+    && billing.inbox?.total === billing.accepted && billing.inbox.processed === billing.processed
+    && billing.inbox.invalid === 0, 'BILLING_JOBS');
 
   console.log(JSON.stringify({ complete: status.status === 'finished', accepted: failures.length === 0,
     failures, expectedHttp, expectedTelemetry, chargingRevision: result?.revision ?? null,
