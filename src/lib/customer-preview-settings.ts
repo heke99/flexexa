@@ -22,3 +22,11 @@ export function inspectCustomerPreview(env: Environment) {
   if (!authUrl || !apiUrl || !publishableKey || issues.length) return { state: "invalid" as const, issues };
   return { state: "enabled" as const, config: { authUrl, apiUrl, publishableKey, emailOtpEnabled: emailOtp === "true" } };
 }
+
+const commerceSandboxOrigin = "https://rez0lwot3e.execute-api.eu-north-1.amazonaws.com";
+
+export function customerSandboxGlobalLogoutEnabled(env: Environment) {
+  if (env.VERCEL_ENV !== "preview" || env.FLEXEXA_CUSTOMER_SANDBOX_GLOBAL_LOGOUT !== "true") return false;
+  const preview = inspectCustomerPreview(env);
+  return preview.state === "enabled" && preview.config.apiUrl === commerceSandboxOrigin;
+}

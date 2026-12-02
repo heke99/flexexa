@@ -1,7 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { inspectCustomerPreview } from "@/lib/customer-preview-settings";
+import { customerSandboxGlobalLogoutEnabled, inspectCustomerPreview } from "@/lib/customer-preview-settings";
 import { isCustomerResourceId } from "@/lib/customer-accounts";
 import type { RequestedProductKey } from "@/lib/customer-product-access";
 import { JsonRequestError, readBoundedJson } from "@/lib/bounded-json-request";
@@ -10,7 +10,7 @@ import type { CustomerVehicleListPath } from "@/lib/customer-vehicles";
 import type { CustomerSessionListPath } from "@/lib/customer-sessions";
 
 const authErrors = ["MFA_REQUIRED", "RECOVERY_REQUIRED", "VERIFIED_EMAIL_REQUIRED"];
-type AccountApiPath = "/v1/accounts" | `/v1/accounts/${string}/product-access` |
+type AccountApiPath = "/v1/accounts" | "/v1/security/revoke-all" | `/v1/accounts/${string}/product-access` |
   `/v1/accounts/${string}/orders?limit=10` | CustomerVehicleListPath |
   CustomerSessionListPath | `/v1/accounts/${string}/sessions/${string}` |
   `/v1/accounts/${string}/${"privacy-requests" | "personal-data-export"}`;
@@ -35,7 +35,9 @@ function isSameOrigin(request: Request) {
 }
 
 function customerRouteType(request: Request) {
-  const [, , , , resource, detail] = new URL(request.url).pathname.split("/");
+  const pathname = new URL(request.url).pathname;
+  if (pathname === "/api/kundkonto/sakerhet/logga-ut-alla") return "revoke-all";
+  const [, , , , resource, detail] = pathname.split("/");
   switch (resource) {
     case "produkter": return detail ? "product-request" : "products";
     case "bestallningar": return "orders";
@@ -60,6 +62,13 @@ export async function requestCustomerProduct(request: Request, path: AccountApiP
       payload.requested !== true || payload.productKey !== productKey) return null;
     return { requested: true, productKey };
   }, productKey ? { status: 202, body: () => ({ productKey }) } : undefined);
+}
+
+export function revokeCustomerSandboxSessions(request: Request) {
+  return customerAccountApi(request, "/v1/security/revoke-all", payload => {
+    if (!payload || typeof payload !== "object" || !("revoked" in payload) || payload.revoked !== true) return null;
+    return { revoked: true };
+  }, { status: 200, reauthentication: true, body: () => ({}) });
 }
 
 export async function createCustomerPersonalAccount(request: Request) {
@@ -151,11 +160,21 @@ async function customerAccountApi(
   write?: AccountWrite,
 ) {
   const requestId = randomUUID();
+  const sandboxEnabled = customerSandboxGlobalLogoutEnabled(process.env);
+  const revokeAll = path === "/v1/security/revoke-all";
+  const diagnosticRoute = revokeAll ? "revoke-all" : path === "/v1/accounts" && !write ? "accounts" : null;
+  let observedUpstreamStatus: number | undefined;
   const attachId = (response: Response) => {
     response.headers.set("X-Request-ID", requestId);
     return response;
   };
-  const send = (body: object, status: number) => attachId(respond(body, status));
+  const send = (body: object, status: number) => {
+    if (sandboxEnabled && diagnosticRoute) {
+      console.info(JSON.stringify({ event: "customer_sandbox_auth_probe", requestId, route: diagnosticRoute, status,
+        ...(observedUpstreamStatus === undefined ? {} : { upstreamStatus: observedUpstreamStatus }) }));
+    }
+    return attachId(respond(body, status));
+  };
   const technicalFailure = (technicalClass: TechnicalClass, status = 503, upstreamStatus?: number, fields?: string[]) => {
     console.error(JSON.stringify({ event: "customer_api_failure", requestId, route: customerRouteType(request), technicalClass,
       ...(upstreamStatus === undefined ? {} : { upstreamStatus }), ...(fields ? { fields } : {}) }));
@@ -164,6 +183,7 @@ async function customerAccountApi(
     return response;
   };
 
+  if (revokeAll && !sandboxEnabled) return send({ error: "UNAVAILABLE" }, 404);
   const preview = inspectCustomerPreview(process.env);
   if (preview.state === "invalid") return technicalFailure("CONFIGURATION_INVALID", 404, undefined, preview.issues);
   if (preview.state === "disabled") return send({ error: "UNAVAILABLE" }, 404);
@@ -193,6 +213,7 @@ async function customerAccountApi(
       redirect: "error",
       signal,
     });
+    observedUpstreamStatus = upstream.status;
     if (upstream.status === 401) return send({ error: "UNAUTHENTICATED" }, 401);
     if (upstream.status === 429) {
       const response = send({ error: "RATE_LIMITED" }, 429);

@@ -3,12 +3,26 @@ import test from 'node:test';
 import { isCustomerResourceId } from '../src/lib/customer-accounts.ts';
 import { normalizeCustomerOrders } from '../src/lib/customer-orders.ts';
 import { normalizeProductAccess, productAccessPath } from '../src/lib/customer-product-access.ts';
-import { inspectCustomerPreview } from '../src/lib/customer-preview-settings.ts';
+import { customerSandboxGlobalLogoutEnabled, inspectCustomerPreview } from '../src/lib/customer-preview-settings.ts';
 
 const id = 'febdb492-ed0c-4f9d-9ce9-4dbc16c1230c';
 const date = '2026-11-22T12:30:00.000Z';
 const validPrice = { amount_minor: 12345, currency: 'sEk' };
 const order = { id, created_at: date, quantity: 1 };
+
+test('global logout is locked to the exact Commerce sandbox in a configured preview', () => {
+  const enabled = {
+    VERCEL_ENV: 'preview', FLEXEXA_CUSTOMER_ACCOUNT_PREVIEW: 'true', FLEXEXA_CUSTOMER_SANDBOX_GLOBAL_LOGOUT: 'true',
+    FLEXEXA_CUSTOMER_AUTH_URL: 'https://auth.example.invalid', FLEXEXA_CUSTOMER_AUTH_PUBLISHABLE_KEY: 'sb_publishable_fixture',
+    FLEXEXA_CUSTOMER_API_URL: 'https://rez0lwot3e.execute-api.eu-north-1.amazonaws.com',
+  };
+  assert.equal(customerSandboxGlobalLogoutEnabled(enabled), true);
+  for (const invalid of [{ VERCEL_ENV: 'production' }, { VERCEL_ENV: undefined },
+    { FLEXEXA_CUSTOMER_SANDBOX_GLOBAL_LOGOUT: 'false' }, { FLEXEXA_CUSTOMER_ACCOUNT_PREVIEW: 'false' },
+    { FLEXEXA_CUSTOMER_API_URL: 'https://other.example.invalid' }, { FLEXEXA_CUSTOMER_AUTH_PUBLISHABLE_KEY: 'invalid' }]) {
+    assert.equal(customerSandboxGlobalLogoutEnabled({ ...enabled, ...invalid }), false);
+  }
+});
 
 test('customer resource IDs reject UUID sentinels and preserve real versions and case', () => {
   for (const value of [id, id.toUpperCase(), '01926571-0aba-7240-990a-e2b7e2ea958f']) {

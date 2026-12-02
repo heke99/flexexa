@@ -73,13 +73,14 @@ function accountError(code: string) {
   }
 }
 
-export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, startEmailCode }: {
-  authUrl: string; publishableKey: string; emailOtpEnabled: boolean; startEmailCode: boolean;
+export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, startEmailCode, sandboxGlobalLogout }: {
+  authUrl: string; publishableKey: string; emailOtpEnabled: boolean; startEmailCode: boolean; sandboxGlobalLogout: boolean;
 }) {
   const active = useRef<CustomerLogin | null>(null);
   const pending = useRef<{ login: CustomerLogin; factors: VerificationFactor[] } | null>(null);
   const operation = useRef<AbortController | null>(null);
   const personalAccountCreation = useRef<AbortController | null>(null);
+  const globalLogoutRequest = useRef<AbortController | null>(null);
   const productRequest = useRef<ProductRequest | null>(null);
   const expiration = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const accountHeading = useRef<HTMLHeadingElement | null>(null);
@@ -101,11 +102,15 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
   const [emailStep, setEmailStep] = useState<EmailCodeStep | null>(emailOtpEnabled && startEmailCode ? "address" : null);
   const [emailRetryAt, setEmailRetryAt] = useState(0);
 
-  const clear = useCallback((reason = "") => {
+  const [confirmGlobalLogout, setConfirmGlobalLogout] = useState(false);
+  const [revokingAll, setRevokingAll] = useState(false);
+
+  const clear = useCallback((reason = "", alreadyRevoked = false) => {
     const client = active.current?.client ?? pending.current?.login.client;
     operation.current?.abort();
     operation.current = null;
     personalAccountCreation.current = null;
+    globalLogoutRequest.current = null;
     productRequest.current = null;
     clearTimeout(expiration.current);
     active.current = null;
@@ -120,8 +125,12 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
     setSignedIn(false);
     setWorking(false);
     setCreatingPersonal(false);
+    setConfirmGlobalLogout(false);
+    setRevokingAll(false);
     setMessage(reason);
-    return releaseCustomerAuth(client);
+    if (!alreadyRevoked) return releaseCustomerAuth(client);
+    client?.auth.dispose();
+    return Promise.resolve(null);
   }, []);
 
   const beginVerification = useCallback(async (login: CustomerLogin, request: AbortController) => {
@@ -158,6 +167,7 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
     if (productConfirmation) productConfirmation.mutation.request = request;
     if (notice || (productConfirmation && document.activeElement?.id === "account-products-title")) accountHeading.current?.focus();
     setAccounts(null);
+    setConfirmGlobalLogout(false);
     setProducts(null);
     setOrders(null);
     setVehicles(null);
@@ -210,7 +220,7 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
 
   useEffect(() => {
     const revalidate = () => {
-      if (document.visibilityState !== "visible" || personalAccountCreation.current) return;
+      if (document.visibilityState !== "visible" || personalAccountCreation.current || globalLogoutRequest.current) return;
       const pendingProduct = productRequest.current;
       if (pendingProduct && operation.current === pendingProduct.request) {
         pendingProduct.revalidate = true;
@@ -226,6 +236,7 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
       operation.current?.abort();
       operation.current = null;
       personalAccountCreation.current = null;
+      globalLogoutRequest.current = null;
       productRequest.current = null;
       clearTimeout(expiration.current);
       active.current = null;
@@ -647,6 +658,47 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
     return { status: response.status, ok: response.ok, data };
   }
 
+  async function revokeAllSessions() {
+    const login = active.current;
+    if (!sandboxGlobalLogout || accounts === null || !login || working || creatingPersonal || globalLogoutRequest.current || !confirmGlobalLogout) return;
+    operation.current?.abort();
+    const request = new AbortController();
+    operation.current = request;
+    globalLogoutRequest.current = request;
+    setConfirmGlobalLogout(false);
+    setRevokingAll(true);
+    setWorking(true);
+    setMessage("");
+    try {
+      const response = await fetch("/api/kundkonto/sakerhet/logga-ut-alla", {
+        ...accountRequest(login, request.signal), method: "POST",
+      });
+      const result = await response.json();
+      if (operation.current !== request) return;
+      if (response.ok && result.revoked === true) {
+        void clear("Du har loggats ut på alla enheter.", true);
+      } else if (response.status === 401) {
+        void clear(accountError("UNAUTHENTICATED"), true);
+      } else if (result.error === "REAUTHENTICATION_REQUIRED") {
+        setMessage("Logga in på nytt innan du loggar ut alla enheter.");
+      } else if (result.error === "MFA_REQUIRED" || result.error === "RATE_LIMITED") {
+        setMessage(accountError(result.error));
+      } else {
+        setMessage("Det gick inte att bekräfta utloggning på alla enheter.");
+      }
+    } catch {
+      if (operation.current === request) setMessage("Det gick inte att bekräfta utloggning på alla enheter.");
+    } finally {
+      if (globalLogoutRequest.current === request) globalLogoutRequest.current = null;
+      if (operation.current === request) {
+        operation.current = null;
+        setRevokingAll(false);
+        setWorking(false);
+      }
+    }
+  }
+
+  const canRevokeAll = sandboxGlobalLogout && accounts !== null;
   const selected = accounts?.find(account => account.id === products?.accountId);
   const orderAccount = accounts?.find(account => account.id === orders?.accountId && account.role !== "driver");
   const vehicleAccount = accounts?.find(account => account.id === vehicles?.accountId);
@@ -655,7 +707,7 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
   return <section id="produkter" className="wizard-panel" style={{ maxWidth: 680, overflowWrap: "anywhere" }}>
     {signedIn ? <>
       <h2 ref={accountHeading} tabIndex={-1}>Mina konton</h2>
-      {working && <p role="status">Hämtar dina konton …</p>}
+      {working && <p role="status">{revokingAll ? "Avslutar inloggningar …" : "Hämtar dina konton …"}</p>}
       {accounts?.length === 0 && <p>Du har inga konton att visa ännu.</p>}
       {!!accounts?.length && <ul>{accounts.map(account => <li key={account.id}>
         <strong>{account.name}</strong> <span>· {account.kind === "business" ? "Företag" : "Privat"} · {accountRoleLabels[account.role]}</span>
@@ -687,8 +739,17 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
         </form>}
       <div className="actions">
         <button type="button" className="button" onClick={() => { void load(); }} disabled={working || creatingPersonal}>Uppdatera</button>
-        <button type="button" className="button" onClick={signOut}>Logga ut</button>
+        <button type="button" className="button" onClick={signOut} disabled={revokingAll}>Logga ut</button>
+        {canRevokeAll && !confirmGlobalLogout &&
+          <button type="button" className="button" onClick={() => setConfirmGlobalLogout(true)} disabled={working || creatingPersonal}>Logga ut alla enheter</button>}
       </div>
+      {canRevokeAll && confirmGlobalLogout && <>
+        <p>Du loggas ut på alla enheter och i andra appar där du är inloggad med samma konto.</p>
+        <div className="actions">
+          <button type="button" className="button" onClick={revokeAllSessions} disabled={working || creatingPersonal}>Bekräfta utloggning av alla</button>
+          <button type="button" className="button" onClick={() => setConfirmGlobalLogout(false)}>Avbryt</button>
+        </div>
+      </>}
     </> : factors ? <form className="wizard-form" method="post" onSubmit={confirmVerification} aria-busy={working}>
       <h2>Tvåstegsverifiering</h2>
       {factors.length > 1 && <label>Kodapp<select ref={factor} disabled={working}>

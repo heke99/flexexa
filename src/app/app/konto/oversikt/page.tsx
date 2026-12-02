@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { customerAccountConfig } from "@/lib/customer-account-config";
+import { customerSandboxGlobalLogoutEnabled } from "@/lib/customer-preview-settings";
 import { customerPortalUrl } from "@/lib/customer-portal-entry";
 import { CustomerAccounts } from "./customer-accounts";
 
@@ -16,7 +17,8 @@ export default async function AccountOverviewPage({ searchParams }: { searchPara
   return <main id="main" className="wrap section">
     <h1>Mitt konto</h1>
     <CustomerAccounts authUrl={config.authUrl} publishableKey={config.publishableKey}
-      emailOtpEnabled={config.emailOtpEnabled} startEmailCode={inloggning === "epostkod"} />
+      emailOtpEnabled={config.emailOtpEnabled} startEmailCode={inloggning === "epostkod"}
+      sandboxGlobalLogout={customerSandboxGlobalLogoutEnabled(process.env)} />
     <p><a className="text-link" href={portal}>Öppna kundportalen</a> för abonnemang, beställningar och kontoinställningar.</p>
   </main>;
 }
