@@ -562,3 +562,5 @@ Behåll de yttre minnesreserverna och den befintliga tidsgränsen på 300 sekund
 En syntetisk godkänd rapport passerade verifieraren. En saknad telemetriobservation och ett fel i körledarens slutstatus avvisades separat. Körverktygets beslut gäller det koncentrerade lokala dygnsprovet.
 
 Den 2 december stoppade minnesvakten dygnsprovet efter 75 917 sekunder. Ledigt minne i värdmiljön sjönk till 1 336 MiB mot gränsen 1 536 MiB. Containern gav exitkod 1 och rårapporten var tom. Provet behöver köras om. Ett separat avbrottsprov via `SIGUSR2` stämde av 247 nya telemetriobservationer och 250 historikrader inklusive tre förinlästa rader. Det skrev en rapport på 8 110 byte och gav väntad exitkod 2. Docker med `--init` vidarebefordrade signalen och 27 lokala testfall passerade. Nästa dygnsprov behöver minst 9 562 MiB på en diskbaserad testvolym.
+
+En ny inventering den 2 december uppmätte 1 200 MiB på den diskbaserade arbetsytan. Det optimistiska utrymmet efter återvinning av samtliga inventerade byggkataloger utanför aktiva miljöer var 8 642 MiB, fortfarande 920 MiB under kravet. De minnesbaserade volymerna låg också under kravet. Ingen ny lastkörning startades.

@@ -473,3 +473,10 @@ Tre företagskonton, tre källkonton och tre Auth-identiteter raderades. En sepa
 Stripe Staging verifierade att en tom disponibel testklocka gick att skapa, flytta exakt 120 sekunder och radera. AWS återläste avveckling av alla temporära provresurser. Den riktiga kreditförnyelsen behöver en genomförd v5-testorder med en avslutad svensk mätmånad. Skrivskyddad Commerce-avläsning hittade noll märkta kvalificerade beställningar. En ny testorder i december kan tidigast ge decemberperiodens underlag den 1 januari 2027, förutsatt att abonnemanget löper över månadsskiftet. Skarpa köp är stängda.
 
 Ny körkontroll för dygnsprovet visade 1 206 MiB ledigt på den lokala disken och 9 562 MiB som miniminivå. Minnesbaserade volymer klarade inte förkontrollen med befintliga reserver. En disponibel diskvolym med minst 9 562 MiB ledigt krävs för nästa hela körning. [Företagsprov och driftskontroll](evidence/2026-12-02-sandbox-company-pilot.log) · [Kapacitetsjournal](capacity-verification.md)
+
+
+## Första betalda F-04-provköpet 2026-12-02
+
+Commerce och Stripe Staging bekräftade ett betalt v5-provköp på 1 660 kr inklusive moms för körning `2476e35f-dab0-4ba8-b2df-4d808e3dd1e8`. En signerad `checkout.session.completed` behandlades exakt en gång och avtalet blev aktivt från den 2 december kl. 17.53 till den 2 januari 2027 kl. 17.53 svensk tid. Engångsprodukten var avgränsad till exakt testkonto och ägare, dold i katalogen och begränsad till en order. Köpvägen stängdes efter att Checkout skapats. Driftkontrollen gav noll köpbara v5-produkter i ordinarie staging och produktion, noll testidentiteter i produktionsschemat och noll aktiva Auth-sessioner, refresh-token eller tillfälliga plattformsroller för körningen.
+
+Decemberperioden stänger den 1 januari 2027 kl. 00.00 svensk tid. Testkunden, abonnemanget och det avgränsade Stripe-priset sparas för den ordinarie avräkningen. Koppla testklockan efter stängningen och före periodslutet den 2 januari kl. 17.53 svensk tid. Verifiera kreditrad och betalning på förnyelsefakturan genom det befintliga Stripe- och Commerce-protokollet. [Provbevis](evidence/2026-12-02-stripe-f04-staging-checkout.log)
