@@ -390,11 +390,14 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
     operation.current = request;
     const selection = { accountId: account.id, accountName: account.name };
     const unavailableVehicles = "Fordonen kunde inte hämtas. Försök igen eller öppna kundportalen.";
+    const showError = (message: string) => setVehicles(previous
+      ? { ...selection, status: "ready", vehicles: previous, pageError: message }
+      : { ...selection, status: "error", message });
     setMessage("");
     setProducts(null);
     setOrders(null);
     setSessions(null);
-    setVehicles({ ...selection, status: "loading" });
+    setVehicles(previous ? { ...selection, status: "ready", vehicles: previous, paging: true } : { ...selection, status: "loading" });
     try {
       const query = previous?.nextCursor ? `?after=${encodeURIComponent(previous.nextCursor)}` : "";
       const response = await fetch(`/api/kundkonto/${encodeURIComponent(account.id)}/fordon${query}`, accountRequest(login, request.signal));
@@ -409,12 +412,14 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
         setVehicles({ ...selection, status: "ready", vehicles: {
           items: [...(previous?.items ?? []), ...page.items], nextCursor: page.nextCursor,
         } });
+      } else if (response.status === 400 && result.error === "INVALID_CURSOR") {
+        setVehicles({ ...selection, status: "error", message: "Fordonslistan har ändrats. Hämta listan på nytt." });
       } else {
         const message = response.status === 429 ? accountError(result.error) : unavailableVehicles;
-        setVehicles({ ...selection, status: "error", message });
+        showError(message);
       }
     } catch {
-      if (operation.current === request) setVehicles({ ...selection, status: "error", message: unavailableVehicles });
+      if (operation.current === request) showError(unavailableVehicles);
     } finally {
       if (operation.current === request) operation.current = null;
     }

@@ -112,6 +112,8 @@ let fixture;
 let heldOrderReply;
 let heldProductWrite;
 let heldSessionReply;
+let rejectVehicleContinuation = false;
+const vehicleContinuations = [];
 const accountsWithoutSessions = new Set();
 let companySessionPagination = false;
 let rejectSessionContinuation = false;
@@ -314,6 +316,13 @@ try {
         if (!accounts[actor].some(({ id }) => id === vehicleAccount)) return reply(403, { error: 'FORBIDDEN' });
         const next = url.searchParams.get('after');
         if (next !== null && next !== vehicleCursor) return reply(400, { error: 'INVALID_CURSOR' });
+        if (next) {
+          vehicleContinuations.push(next);
+          if (rejectVehicleContinuation) {
+            rejectVehicleContinuation = false;
+            return reply(503, { error: 'UNAVAILABLE' });
+          }
+        }
         const items = next ? [{ id: '99999999-9999-4999-8999-999999999999', country: 'SE', plate: 'FLE 246', verified_at: null }]
           : Array.from({ length: 25 }, (_, index) => ({ id: `aaaaaaaa-aaaa-4aaa-8aaa-${String(index).padStart(12, '0')}`,
             country: 'SE', plate: index ? `EXA ${100 + index}` : 'FLE 123', verified_at: '2026-11-20T10:00:00.000Z' }));
@@ -673,8 +682,14 @@ try {
     delayedOrders.resolve();
     heldOrderReply = null;
   }
+  rejectVehicleContinuation = true;
+  await clickButton('Visa fler fordon');
+  await pending(async () => (await text()).includes('Fordonen kunde inte hämtas.'));
+  assert.match(await text(), /FLE 123/, 'A failed continuation must leave the verified first page visible');
+  assert.deepEqual(vehicleContinuations, [vehicleCursor]);
   await clickButton('Visa fler fordon');
   await pending(async () => (await text()).includes('FLE 246'));
+  assert.deepEqual(vehicleContinuations, [vehicleCursor, vehicleCursor], 'Retry must use the same cursor');
   assert.match(await text(), /FLE 123/);
   assert.doesNotMatch(await text(), new RegExp(privateOrder));
   await clickButton(`Visa beställningar för ${company.name}`);
