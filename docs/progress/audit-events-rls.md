@@ -70,3 +70,9 @@ nice -n 15 node --test --test-concurrency=1 \
 ```
 
 Omkörningen den 2 december gav 11 godkända prov utan hopp. GoTrue tillämpar sina egna Auth-migreringar. Tenant-, RBAC- och audit-fixturerna använder fortfarande lokala projektioner och de lästa policyhjälparna. Hosted Supabase-gateway, det driftsatta PostgREST-paketet och slutprovet med behöriga värdidentiteter återstår.
+
+### Supabase-värdprov på disponibel gren den 2 december
+
+En tillfällig gren av `flexexa-dev` skapades utan data. Migreringarna gav de två ursprungliga läspolicyerna. Tre disponibla användare skapades via GoTrue Admin och loggade in som två tenantägare och en plattformsoperatör. PostgREST gav 401 för anonym och ogiltig signatur. Varje tenantägare fick exakt sin egen post. Operatören såg noll poster på AAL1 och en plattformspost på AAL2 efter TOTP. Efter utloggning gav det tidigare AAL2-tokenet noll poster medan båda tenantägarnas åtkomst bestod. [Körkvitto](evidence/2026-12-02-managed-disposable-acceptance.txt)
+
+Värdprovet kördes med den ursprungliga policyuppdelningen. Prov av den sammanslagna policyn via den hanterade gatewayen återstår. Grenens direkta tjänsterollsgrants avvek delvis från huvudprojektet. Grenen togs bort och huvudprojektet hade noll användare eller ansökningar med provets markörer.
