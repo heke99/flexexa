@@ -23,14 +23,23 @@ function parsePilotAccounts(raw: string | undefined): ReadonlyMap<string, string
 
 export function inspectCustomerPreview(env: Environment) {
   const preview = env.FLEXEXA_CUSTOMER_ACCOUNT_PREVIEW;
+  const pilot = env.FLEXEXA_CUSTOMER_PILOT_ENABLED;
   const emailOtp = env.FLEXEXA_CUSTOMER_EMAIL_OTP_PREVIEW;
   const issues = [];
-  if (preview !== undefined && preview !== "true" && preview !== "false") issues.push("FLEXEXA_CUSTOMER_ACCOUNT_PREVIEW");
-  if ((emailOtp !== undefined && emailOtp !== "true" && emailOtp !== "false") || (emailOtp === "true" && preview !== "true")) {
+  if (
+    (preview !== undefined && preview !== "true" && preview !== "false") ||
+    (env.VERCEL_ENV === "production" && preview === "true")
+  ) {
+    issues.push("FLEXEXA_CUSTOMER_ACCOUNT_PREVIEW");
+  }
+  if (pilot !== undefined && pilot !== "true" && pilot !== "false") {
+    issues.push("FLEXEXA_CUSTOMER_PILOT_ENABLED");
+  }
+  if ((emailOtp !== undefined && emailOtp !== "true" && emailOtp !== "false") || (emailOtp === "true" && (preview !== "true" || pilot === "true"))) {
     issues.push("FLEXEXA_CUSTOMER_EMAIL_OTP_PREVIEW");
   }
   if (issues.length) return { state: "invalid" as const, issues };
-  if (preview !== "true") return { state: "disabled" as const };
+  if (preview !== "true" && pilot !== "true") return { state: "disabled" as const };
 
   const authUrl = httpsOrigin(env.FLEXEXA_CUSTOMER_AUTH_URL);
   const apiUrl = httpsOrigin(env.FLEXEXA_CUSTOMER_API_URL);
@@ -40,7 +49,7 @@ export function inspectCustomerPreview(env: Environment) {
   if (!authUrl) issues.push("FLEXEXA_CUSTOMER_AUTH_URL");
   if (!apiUrl) issues.push("FLEXEXA_CUSTOMER_API_URL");
   if (!publishableKey || !/^sb_publishable_[A-Za-z0-9_-]+$/.test(publishableKey)) issues.push("FLEXEXA_CUSTOMER_AUTH_PUBLISHABLE_KEY");
-  if ((env.VERCEL_ENV === "production" || rawPilot !== undefined) && !pilotAccounts) {
+  if ((pilot === "true" || rawPilot !== undefined) && !pilotAccounts) {
     issues.push("FLEXEXA_CUSTOMER_PILOT_ACCOUNTS");
   }
   if (!authUrl || !apiUrl || !publishableKey || issues.length) return { state: "invalid" as const, issues };

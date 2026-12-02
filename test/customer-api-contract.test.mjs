@@ -17,7 +17,8 @@ test('production requires a valid account mapping and previews may opt into the 
     FLEXEXA_CUSTOMER_AUTH_PUBLISHABLE_KEY: 'sb_publishable_fixture',
     FLEXEXA_CUSTOMER_API_URL: 'https://rez0lwot3e.execute-api.eu-north-1.amazonaws.com',
   };
-  const production = { ...config, VERCEL_ENV: 'production' };
+  const pilot = { ...config, FLEXEXA_CUSTOMER_ACCOUNT_PREVIEW: 'false', FLEXEXA_CUSTOMER_PILOT_ENABLED: 'true' };
+  const production = { ...pilot, VERCEL_ENV: 'production' };
   assert.equal(inspectCustomerPreview({ VERCEL_ENV: 'production' }).state, 'disabled');
   assert.equal(inspectCustomerPreview(production).state, 'invalid');
   assert.equal(inspectCustomerPreview({ ...config, VERCEL_ENV: 'preview' }).config.pilotAccounts, null);
@@ -27,8 +28,15 @@ test('production requires a valid account mapping and previews may opt into the 
   }
   const account = '59f56920-ff24-4e66-b29a-0365f5a46f38';
   const raw = JSON.stringify({ [id.toUpperCase()]: account.toUpperCase() });
+  assert.deepEqual(inspectCustomerPreview({ ...config, VERCEL_ENV: 'production', FLEXEXA_CUSTOMER_PILOT_ACCOUNTS: raw }), {
+    state: 'invalid', issues: ['FLEXEXA_CUSTOMER_ACCOUNT_PREVIEW'],
+  });
+  assert.equal(inspectCustomerPreview({ ...production, FLEXEXA_CUSTOMER_PILOT_ENABLED: 'false',
+    FLEXEXA_CUSTOMER_PILOT_ACCOUNTS: raw }).state, 'disabled');
+  assert.equal(inspectCustomerPreview({ ...production, FLEXEXA_CUSTOMER_EMAIL_OTP_PREVIEW: 'true',
+    FLEXEXA_CUSTOMER_PILOT_ACCOUNTS: raw }).state, 'invalid');
   for (const environment of ['production', 'preview']) {
-    const env = { ...config, VERCEL_ENV: environment, FLEXEXA_CUSTOMER_PILOT_ACCOUNTS: raw };
+    const env = { ...pilot, VERCEL_ENV: environment, FLEXEXA_CUSTOMER_PILOT_ACCOUNTS: raw };
     const result = inspectCustomerPreview(env);
     assert.equal(result.state, 'enabled');
     assert.deepEqual([...result.config.pilotAccounts], [[id, account]]);
