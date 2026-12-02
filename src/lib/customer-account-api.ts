@@ -22,7 +22,9 @@ type AccountWrite = {
   reauthentication?: boolean;
 };
 type TechnicalClass = "CONFIGURATION_INVALID" | "COMMERCE_TIMEOUT" | "COMMERCE_INVALID_RESPONSE" |
-  "COMMERCE_REJECTED" | "COMMERCE_UNAVAILABLE" | "COMMERCE_TRANSPORT";
+  "COMMERCE_REJECTED" | "COMMERCE_UNAVAILABLE" | "COMMERCE_TRANSPORT" |
+  "AUTH_TIMEOUT" | "AUTH_INVALID_RESPONSE" | "AUTH_UNAVAILABLE" | "AUTH_TRANSPORT";
+type NormalizeAccountPayload = (payload: unknown, pilotAccount?: string) => object | null;
 
 function respond(body: object, status = 200) {
   return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -53,7 +55,11 @@ export async function readCustomerAccountApi(
   path: AccountApiPath | null,
   normalize: (payload: unknown) => object | null,
 ) {
-  return customerAccountApi(request, path, normalize);
+  return customerAccountApi(request, path, payload => normalize(payload));
+}
+
+export async function readCustomerAccountList(request: Request, normalize: NormalizeAccountPayload) {
+  return customerAccountApi(request, "/v1/accounts", normalize);
 }
 
 export async function requestCustomerProduct(request: Request, path: AccountApiPath | null, productKey: RequestedProductKey | null) {
@@ -156,7 +162,7 @@ async function accountCreationBody(request: Request) {
 async function customerAccountApi(
   request: Request,
   path: AccountApiPath | null,
-  normalize: (payload: unknown) => object | null,
+  normalize: NormalizeAccountPayload,
   write?: AccountWrite,
 ) {
   const requestId = randomUUID();
@@ -197,12 +203,50 @@ async function customerAccountApi(
   if (write && !isSameOrigin(request)) {
     return send({ error: "ACCESS_DENIED" }, 403);
   }
+  if (write && config.pilotAccounts) return send({ error: "ACCESS_DENIED" }, 403);
 
   const deadline = AbortSignal.timeout(10000);
+  const signal = AbortSignal.any([request.signal, deadline]);
+  let pilotAccount: string | undefined;
+  if (config.pilotAccounts) {
+    try {
+      const auth = await fetch(new URL("/auth/v1/user", config.authUrl), {
+        headers: { Authorization: authorization, apikey: config.publishableKey, Accept: "application/json" },
+        cache: "no-store",
+        redirect: "error",
+        signal,
+      });
+      if (auth.status !== 200) {
+        await auth.body?.cancel();
+        if (auth.status === 401 || auth.status === 403 || auth.status === 400) {
+          return send({ error: "UNAUTHENTICATED" }, 401);
+        }
+        return technicalFailure("AUTH_UNAVAILABLE", 503, auth.status);
+      }
+      const user: unknown = await auth.json().catch(() => {
+        signal.throwIfAborted();
+        return null;
+      });
+      if (!user || typeof user !== "object" || !("id" in user) || !isCustomerResourceId(user.id)) {
+        return technicalFailure("AUTH_INVALID_RESPONSE", 503, auth.status);
+      }
+      pilotAccount = config.pilotAccounts.get(user.id.toLowerCase());
+      if (!pilotAccount || (path !== "/v1/accounts" && path.split("/")[3]?.toLowerCase() !== pilotAccount)) {
+        return send({ error: "ACCESS_DENIED" }, 403);
+      }
+      if (!("email" in user) || typeof user.email !== "string" || !user.email ||
+        !("email_confirmed_at" in user) || typeof user.email_confirmed_at !== "string" ||
+        !Number.isFinite(Date.parse(user.email_confirmed_at))) {
+        return send({ error: "VERIFIED_EMAIL_REQUIRED" }, 403);
+      }
+    } catch {
+      if (request.signal.aborted) return send({ error: "UNAVAILABLE" }, 503);
+      return technicalFailure(deadline.aborted ? "AUTH_TIMEOUT" : "AUTH_TRANSPORT");
+    }
+  }
   try {
     const body = await write?.body();
     if (body instanceof Response) return attachId(body);
-    const signal = AbortSignal.any([request.signal, deadline]);
     const upstream = await fetch(new URL(path, config.apiUrl), {
       method: write ? "POST" : "GET",
       headers: { Authorization: authorization, Accept: "application/json",
@@ -241,7 +285,7 @@ async function customerAccountApi(
     if (write && upstream.status !== write.status) return technicalFailure("COMMERCE_INVALID_RESPONSE", 503, upstream.status);
 
     try {
-      const payload = normalize(await upstream.json());
+      const payload = normalize(await upstream.json(), pilotAccount);
       return payload ? send(payload, write?.status ?? 200) : technicalFailure("COMMERCE_INVALID_RESPONSE", 503, upstream.status);
     } catch {
       if (request.signal.aborted) return send({ error: "UNAVAILABLE" }, 503);
