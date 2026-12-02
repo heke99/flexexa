@@ -5,7 +5,7 @@ import { customerSandboxGlobalLogoutEnabled, inspectCustomerPreview } from "@/li
 import { isCustomerResourceId } from "@/lib/customer-accounts";
 import type { RequestedProductKey } from "@/lib/customer-product-access";
 import { JsonRequestError, readBoundedJson } from "@/lib/bounded-json-request";
-import { isPrivacyRequestKind, personalProfileExport, privacyReceipt, type PrivacyRequestKind } from "@/lib/customer-privacy";
+import { isPrivacyRequestKind, personalProfileExport, privacyReceipt, privacyStatusList, type PrivacyRequestKind } from "@/lib/customer-privacy";
 import type { CustomerVehicleListPath } from "@/lib/customer-vehicles";
 import type { CustomerSessionListPath } from "@/lib/customer-sessions";
 
@@ -85,6 +85,12 @@ export async function createCustomerPersonalAccount(request: Request) {
   }, { status: 201, body: () => accountCreationBody(request) });
 }
 
+export async function readCustomerPrivacy(request: Request, accountId: string) {
+  const valid = isCustomerResourceId(accountId) && !new URL(request.url).search;
+  const path = valid ? `/v1/accounts/${accountId}/privacy-requests` as const : null;
+  return readCustomerAccountApi(request, path, privacyStatusList);
+}
+
 export async function writeCustomerPrivacy(request: Request, accountId: string, operation: "request" | "export") {
   const validAccount = isCustomerResourceId(accountId);
   const isExport = operation === "export";
@@ -110,9 +116,12 @@ export async function writeCustomerPrivacy(request: Request, accountId: string, 
         const payload = await readBoundedJson(request, 512);
         if (!payload || typeof payload !== "object" || Array.isArray(payload)) return respond({ error: "INVALID_INPUT" }, 400);
         if (isExport && Object.keys(payload).length === 0) return {};
-        if (!isExport && Object.keys(payload).length === 1 && "kind" in payload && isPrivacyRequestKind(payload.kind)) {
+        if (!isExport && Object.keys(payload).every(key => key === "kind" || key === "replaces") &&
+          "kind" in payload && isPrivacyRequestKind(payload.kind)) {
+          const replaces = "replaces" in payload ? payload.replaces : undefined;
+          if (replaces !== undefined && !isCustomerResourceId(replaces)) return respond({ error: "INVALID_INPUT" }, 400);
           kind = payload.kind;
-          return { kind };
+          return { kind, ...(replaces ? { replaces } : {}) };
         }
         return respond({ error: "INVALID_INPUT" }, 400);
       } catch (error) {
@@ -273,7 +282,7 @@ async function customerAccountApi(
       });
       if (upstream.status === 403) {
         const known = authErrors.includes(payload?.error) ||
-          (write?.reauthentication && payload?.error === "REAUTHENTICATION_REQUIRED");
+          ((write?.reauthentication || path.endsWith("/privacy-requests")) && payload?.error === "REAUTHENTICATION_REQUIRED");
         const error = known ? payload.error : "ACCESS_DENIED";
         return send({ error }, 403);
       }

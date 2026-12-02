@@ -653,22 +653,23 @@ export function CustomerAccounts({ authUrl, publishableKey, emailOtpEnabled, sta
   }
 
   const privateAccount = accounts?.find(account => account.kind === "personal" && account.role === "owner");
-  async function requestPrivacy(action: PrivacyAction, signal: AbortSignal) {
+  async function requestPrivacy(action: PrivacyAction, signal: AbortSignal, replaces?: string) {
     const login = active.current;
     if (!login || !privateAccount) throw Error(expired);
     const exporting = action === "export";
     const path = `/api/kundkonto/${privateAccount.id}/integritet/${exporting ? "utdrag" : "begaran"}`;
     const options = accountRequest(login, signal);
+    const reading = action === "status";
     let key: string | undefined;
-    if (!exporting) {
+    if (!exporting && !reading) {
       // Retain uncertain submission keys across account-list revalidation.
-      const scope = `${privateAccount.id}:${action}`;
+      const scope = `${privateAccount.id}:${action}:${replaces ?? ""}`;
       key = privacyRequestKeys.current.get(scope) ?? crypto.randomUUID();
       privacyRequestKeys.current.set(scope, key);
     }
-    const response = await fetch(path, { ...options, method: "POST",
+    const response = await fetch(path, reading ? options : { ...options, method: "POST",
       headers: { ...options.headers, "Content-Type": "application/json", ...(key ? { "Idempotency-Key": key } : {}) },
-      body: JSON.stringify(exporting ? {} : { kind: action }),
+      body: JSON.stringify(exporting ? {} : { kind: action, ...(replaces ? { replaces } : {}) }),
     });
     const data: unknown = await response.json();
     if (active.current !== login) throw Error(expired);

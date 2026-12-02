@@ -20,6 +20,21 @@ export function privacyReceipt(value: unknown, kind: PrivacyRequestKind) {
   return { status: "received", reference: value.reference, kind } as const;
 }
 
+export function privacyStatusList(value: unknown) {
+  if (!record(value) || !Array.isArray(value.items) || value.items.length > 2) return null;
+  const items = [];
+  const kinds = new Set<PrivacyRequestKind>();
+  for (const item of value.items) {
+    if (!record(item) || !isPrivacyRequestKind(item.kind) || kinds.has(item.kind) ||
+      !isCustomerResourceId(item.reference) || !timestamp(item.receivedAt) ||
+      (item.status !== "received" && item.status !== "in_review" &&
+        item.status !== "awaiting_customer" && item.status !== "closed")) return null;
+    kinds.add(item.kind);
+    items.push({ reference: item.reference, kind: item.kind, status: item.status, receivedAt: item.receivedAt } as const);
+  }
+  return { items };
+}
+
 export function personalProfileExport(value: unknown, accountId: string) {
   if (!record(value) || value.version !== 1 || !timestamp(value.generatedAt)) return null;
   const { account, profile } = value;
