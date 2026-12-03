@@ -20,7 +20,8 @@ function totals(sources) {
   };
 }
 
-export async function seedRoamingCosts(db, owners, { importChargingEvidence, reviewChargingAttribution, closeRoamingCosts }) {
+export async function seedRoamingCosts(db, owners, { importChargingEvidence, reviewChargingAttribution, closeRoamingCosts },
+  { pagedExport = false } = {}) {
   let frozenDocuments = 0, verifiedVehicles = 0, verifiedDocuments = 0;
   for (const [index, { tenant }] of [...owners.values()].entries()) {
     // seedMixedRoutes verifies vehicles with even-numbered plates.
@@ -30,6 +31,12 @@ export async function seedRoamingCosts(db, owners, { importChargingEvidence, rev
       evidence(tenant.id, `fixture-${index}-${position}-a`, 2_000 + index * 37 + position * 19, 125 + index * 7 + position, 9),
       evidence(tenant.id, `fixture-${index}-${position}-b`, 5_000 + index * 79 + position * 31, 225 + index * 11, 9),
     ] }));
+    if (pagedExport && index === 0) {
+      for (let position = 0; position < 60; position += 1) {
+        groups[position % groups.length].sources.push(
+          evidence(tenant.id, `fixture-export-${position}`, 3_000 + position, 140 + position, 9));
+      }
+    }
     const credit = evidence(tenant.id, `fixture-${index}-credit`, 1_000 + index, -39 - index, 9);
     const detail = [];
     const review = (record, vehicleId, method, expectedReview = 0) => reviewChargingAttribution(db, {
@@ -66,6 +73,7 @@ export async function seedRoamingCosts(db, owners, { importChargingEvidence, rev
       firstDetail: first.line,
       vehicleTotals: groups.map(({ vehicleId, sources }) => ({ vehicleId, ...totals(sources) })),
       unassigned: { vehicleId: null, ...totals([credit]) },
+      ...(pagedExport && index === 0 ? { exportRows: detail.map(({ line }) => line) } : {}),
     };
     frozenDocuments += detail.length + 1;
     verifiedDocuments += detail.length - 1;

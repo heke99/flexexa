@@ -1,14 +1,147 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { setImmediate as yieldLoop, setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { enduranceStorageGuard } from './capacity-endurance.mjs';
+import { fileURLToPath } from 'node:url';
+import { enduranceStorageGuard, projectEnduranceStorage } from './capacity-endurance.mjs';
 import { capacityIdentity } from './capacity-identity.mjs';
-import { measureMixedReads } from './capacity-mixed-routes.mjs';
+import { httpSamplesMeetThresholds, measureMixedReads } from './capacity-mixed-routes.mjs';
 import { capacityTimings } from './capacity-timings.mjs';
+import { capacityAdmission } from './capacity-admission.mjs';
+import { capacityLoadSchedule, capacityTelemetrySchedule, enduranceReconnect, enduranceSegments } from './capacity-load-schedule.mjs';
+import { measureEndurancePlans } from './capacity-endurance-plans.mjs';
+import { measureEnduranceReports } from './capacity-endurance-reports.mjs';
+import { measureEnduranceOperatorCdr } from './capacity-endurance-operator-cdr.mjs';
+import { prepareEnduranceBilling } from './capacity-endurance-billing.mjs';
+import { prepareCapacityPlanWorkerRehearsals } from './capacity-plan-worker-rehearsal.mjs';
 
 const unpack = token => JSON.parse(Buffer.from(token.split('.')[1], 'base64url'));
+
+test('full endurance readback verifies report completeness and actual telemetry independently of aggregate receipts', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'capacity-readback-'));
+  const program = fileURLToPath(new URL('./capacity-endurance-readback.mjs', import.meta.url));
+  const revision = 'a'.repeat(40);
+  const route = { withinProposedThresholds: true, wrongPayload: 0, unauthorizedSuccess: 0 };
+  const sources = { normal_observation: 19_734_000, peak_observation: 360_000, reconnect_observation: 12_000 };
+  const correct = {
+    scope: 'local_loopback_native_postgres', phase: 'endurance', scenario: 'concentrated',
+    revision, fixtureVehicles: 12_000, readThresholdsPassed: true,
+    endurance: {
+      scheduleCompleted: true, reconnect: { additionalEvents: 12_000 },
+      storagePlan: { fitsStorageBudget: true }, storage: { stopReason: null },
+      planWorkload: { allIntervalsCompleted: true }, reportWorkload: { allReportsCompleted: true },
+      operatorCdrWorkload: { allImportsCompleted: true }, billingWorkload: { allBillingCompleted: true },
+    },
+    readSamples: [{ scheduledSeconds: 86_400, plannedRequests: 8_760_000, requests: 8_760_000, admitted: 8_760_000,
+      routeSamples: [route], routeSamplesByPhase: { normal: [route], peak: [route] } }],
+    telemetry: {
+      samples: [{ scheduledSeconds: 86_400, planned: 20_106_000, scheduled: 20_106_000,
+        committed: 20_106_000, allObservationsCommitted: true, committedBySource: sources }],
+      reconciliation: { incorrectRows: 0, storedEnergyWh: 123, expectedEnergyWh: 123,
+        history: { available: true, observations: 20_106_003, exactReplayDeduplicated: true, lateObservationRetained: true,
+          conflictingReplayExcluded: true } },
+    },
+  };
+  async function check(report, change = {}) {
+    const text = JSON.stringify(report) + '\n';
+    await writeFile(join(directory, 'native.jsonl'), text);
+    await writeFile(join(directory, 'final.json'), JSON.stringify({
+      status: 'finished', dockerExit: 0, guardStopReason: null, elapsedSeconds: 86_410,
+      reportBytes: Buffer.byteLength(text), ...change,
+    }));
+    const child = spawnSync(process.execPath, [program, directory, revision], { encoding: 'utf8' });
+    assert.equal(child.stderr, '');
+    return { exit: child.status, result: JSON.parse(child.stdout) };
+  }
+  try {
+    const passed = await check(correct);
+    assert.equal(passed.exit, 0);
+    assert.equal(passed.result.accepted, true);
+    assert.deepEqual(passed.result.reportedTelemetryBySource, sources);
+    const wrongSource = structuredClone(correct);
+    wrongSource.telemetry.samples[0].committedBySource.normal_observation += 1;
+    wrongSource.telemetry.samples[0].committedBySource.reconnect_observation -= 1;
+    const wrongHistory = structuredClone(correct);
+    wrongHistory.telemetry.reconciliation.history.observations -= 1;
+    for (const [report, status, failure] of [
+      [wrongSource, {}, 'TELEMETRY_BY_SOURCE'], [wrongHistory, {}, 'TELEMETRY_HISTORY_TOTAL'],
+      [correct, { reportBytes: 1 }, 'FINAL_REPORT_INTEGRITY'],
+      [correct, { elapsedSeconds: 86_399 }, 'FINAL_REPORT_INTEGRITY'],
+    ]) {
+      const { exit, result } = await check(report, status);
+      assert.equal(exit, 2);
+      assert.equal(result.accepted, false);
+      assert.deepEqual(result.failures, [failure]);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('billing workload refuses external and non-fixture PostgreSQL before creating any role', async () => {
+  const urls = [
+    'postgres://user@db.example:5432/capacity_concentrated',
+    'postgres://user@127.0.0.1:5432/charging_subscription',
+    'postgres://user@127.0.0.1:5432/capacity_distributed?host=db.example',
+  ];
+  for (const connectionString of urls) {
+    await assert.rejects(prepareEnduranceBilling({
+      pool: { options: { connectionString }, query: () => assert.fail('unexpected database query') },
+    }), { name: 'AssertionError' });
+  }
+});
+
+test('successful operator CDR receipts do not pass without matching durable revisions', async () => {
+  let calls = 0;
+  const errors = ['CHARGING_EVIDENCE_ACCOUNT_CONFLICT', 'CHARGING_EVIDENCE_PAYLOAD_CONFLICT',
+    'CHARGING_EVIDENCE_REVISION_CONFLICT'];
+  const result = await measureEnduranceOperatorCdr({
+    signal: new AbortController().signal, started: performance.now(), durationSeconds: 1, intervalSeconds: 1,
+    accountIds: ['billing-account'], foreignAccountId: 'foreign-account',
+    importChargingEvidence: async () => {
+      calls += 1;
+      if (calls > 3) throw Error(errors[calls - 4]);
+      return { evidenceId: 'fixture', revision: calls === 2 ? 2 : 1, currentRevision: calls === 1 ? 1 : 2,
+        replayed: calls === 3 };
+    },
+    db: { transaction: async role => { assert.equal(role, 'worker'); return { rows: [] }; } },
+  });
+  assert.equal(calls, 6);
+  assert.equal(result.completed, 1);
+  assert.equal(result.rejected, 3);
+  assert.equal(result.reconciled, false);
+  assert.equal(result.allImportsCompleted, false);
+});
+
+test('a report with valid totals and altered frozen row provenance fails the endurance gate', async () => {
+  const period = { month: '2026-10', currency: 'SEK', documentCount: '1', publicEnergyWh: '1500',
+    publicCostExcludingVatMinor: '-14' };
+  const row = { evidenceId: 'fixture-evidence', revision: 1, startsAt: '1792836000000', endsAt: '1792839600000',
+    energyWh: '1500', publicCostExcludingVatMinor: '-14' };
+  const billing = { tenant: { id: 'fixture-account', roamingCost: { period, exportRows: [row] } } };
+  const result = await measureEnduranceReports({
+    actors: { billing }, signal: new AbortController().signal, started: performance.now(),
+    durationSeconds: 1, intervalSeconds: 1,
+    request: async () => ({ status: 200, body: { items: [{ ...period, closedAt: '2026-11-01T10:00:00Z' }] } }),
+    makeRoamingCsvPart: async ({ api }) => {
+      await api.request('detail-page-1');
+      await api.request('detail-page-2');
+      return { fileName: 'flexexa-roaming-2026-10.csv', next: null, count: 1n,
+        text: 'period,valuta,bevis_id,revision,start_utc,slut_utc,energi_wh,kostnad_exkl_moms_ore\r\n'
+          + '2026-10,SEK,fixture-evidence,2,2026-10-24T10:00:00.000Z,2026-10-24T11:00:00.000Z,1500,-14\r\n' };
+    },
+  });
+  assert.equal(result.attempted, 1);
+  assert.equal(result.accepted, 1);
+  assert.equal(result.completed, 0);
+  assert.equal(result.detailPages, 2);
+  assert.equal(result.failedStage, 'export');
+  assert.equal(result.allReportsCompleted, false);
+});
 
 test('endurance credentials renew while preserving authentication time, OAuth and the durable session', () => {
   let epochMs = 10_000;
@@ -57,8 +190,296 @@ test('unavailable scratch storage stops the schedule before issuing a request', 
       { bounded: true, signal: disk.signal });
     assert.equal(sampled.plannedRequests, 60_000);
     assert.equal(sampled.requests, 0);
+    assert.equal(sampled.admitted, 0);
+    assert.equal(sampled.finished, 0);
+    assert.deepEqual(sampled.admissionByScheduledMinute, []);
     assert.deepEqual(sampled.routeSamples, []);
   } finally {
     assert.equal(disk.stop().stopReason, 'SCRATCH_SPACE_UNAVAILABLE');
   }
 });
+
+
+test('24-hour preflight rejects the previously insufficient volume and short samples retain the long-run floor', () => {
+  const sample = { scope: 'local_loopback_native_postgres', phase: 'endurance', revision: 'short-fixture',
+    endurance: { scheduleCompleted: true, telemetryRelationBytes: 46_751_744,
+      storage: { minimumObservedMiB: 7_000 } },
+    telemetry: { samples: [{ committed: 138_000, dropped: 0, scheduled: 138_000, allObservationsCommitted: true }],
+      reconciliation: { incorrectRows: 0, history: { available: true, observations: 138_003 } } } };
+  const budget = { walMiB: 512, temporaryMiB: 128, otherRelationsMiB: 256, parallelBuildMiB: 0, sampleStartingFreeMiB: 7_200 };
+  const mib = 1_048_576;
+  const forecast = projectEnduranceStorage(sample, 8_257 * mib, budget);
+  assert.equal(forecast.projectedRows, 20_106_003);
+  assert.equal(forecast.projectedRelationMiB, 7_805);
+  assert.equal(forecast.nonTelemetryMiB, 1_245);
+  assert.equal(forecast.minimumRequiredMiB, 9_562);
+  assert.equal(forecast.shortfallMiB, 1_305);
+  assert.equal(forecast.fitsStorageBudget, false);
+  assert.equal(projectEnduranceStorage(sample, 9_471 * mib, budget).fitsStorageBudget, false);
+  assert.equal(projectEnduranceStorage(sample, 9_557 * mib, budget).fitsStorageBudget, false);
+  assert.equal(projectEnduranceStorage(sample, 9_562 * mib, budget).fitsStorageBudget, true);
+  const withBuild = projectEnduranceStorage(sample, 9_562 * mib, { ...budget, parallelBuildMiB: 512 });
+  assert.equal(withBuild.nonTelemetryMiB, 1_757);
+  assert.equal(withBuild.fitsStorageBudget, false);
+  assert.throws(() => projectEnduranceStorage({ ...sample, phase: 'peak' }, 10_000 * mib, budget), /native endurance report/);
+});
+
+test('storage-stopped evidence calibrates storage and preserves all recorded losses', () => {
+  const sample = { scope: 'local_loopback_native_postgres', phase: 'endurance', revision: 'aborted-fixture',
+    endurance: { scheduleCompleted: false, telemetryRelationBytes: 6_952_026_112,
+      storage: { minimumObservedMiB: 511, stopReason: 'SCRATCH_SPACE_LOW' } },
+    telemetry: { samples: [{ committed: 17_081_015, dropped: 73, scheduled: 17_081_088, allObservationsCommitted: false }],
+      reconciliation: { incorrectRows: 0, history: { available: true, observations: 17_081_018 } } } };
+  const budget = { walMiB: 512, temporaryMiB: 128, otherRelationsMiB: 256, parallelBuildMiB: 256, sampleStartingFreeMiB: 8_257 };
+  const forecast = projectEnduranceStorage(sample, 8_257 * 1_048_576, budget);
+  assert.equal(forecast.sampleStoppedForStorage, true);
+  assert.equal(forecast.minimumRequiredMiB, 9_818);
+  assert.equal(sample.telemetry.samples[0].dropped, 73);
+  sample.telemetry.samples[0].dropped = 72;
+  assert.throws(() => projectEnduranceStorage(sample, 8_257 * 1_048_576, budget), /account for scheduled observations/);
+});
+
+test('storage guard preserves the reserve plus the largest decline seen between checks', async () => {
+  const samples = [600, 540];
+  const disk = await enduranceStorageGuard('fake-scratch', {
+    intervalMs: 1, filesystem: async () => ({ bsize: 1_048_576, bavail: samples.shift() }),
+  });
+  try {
+    await delay(30);
+    assert.equal(disk.signal.reason, 'SCRATCH_SPACE_LOW');
+    assert.deepEqual(disk.stop(), { minimumFreeMiB: 512, minimumObservedMiB: 540,
+      largestDropMiB: 60, stopThresholdMiB: 572, stopReason: 'SCRATCH_SPACE_LOW' });
+  } finally { disk.stop(); }
+});
+
+test('finishing waits for a pending guard probe and checks again after readback', async () => {
+  const periodic = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const mib = 1_048_576;
+  let probes = 0;
+  const deadline = setTimeout(() => started.reject(Error('No periodic probe')), 1_000);
+  const disk = await enduranceStorageGuard('fake-scratch', {
+    intervalMs: 1,
+    filesystem: async () => {
+      probes += 1;
+      if (probes === 1) return { bsize: mib, bavail: 6_500 };
+      if (probes === 2) {
+        started.resolve();
+        return periodic.promise;
+      }
+      return { bsize: mib, bavail: 900 };
+    },
+  });
+  try {
+    await started.promise;
+    const finished = disk.finish();
+    assert.equal(disk.signal.aborted, false);
+    assert.equal(probes, 2);
+    periodic.resolve({ bsize: mib, bavail: 6_400 });
+    assert.deepEqual(await finished, { minimumFreeMiB: 512, minimumObservedMiB: 900,
+      largestDropMiB: 5_500, stopThresholdMiB: 6_012, stopReason: 'SCRATCH_SPACE_LOW' });
+    assert.equal(disk.signal.reason, 'SCRATCH_SPACE_LOW');
+    assert.equal(probes, 3);
+  } finally {
+    clearTimeout(deadline);
+    disk.stop();
+  }
+});
+
+test('cooperative stop remains active through readback and is removed after cleanup', {
+  skip: process.platform === 'win32',
+}, async () => {
+  const before = process.listenerCount('SIGUSR2');
+  let probes = 0;
+  const guard = await enduranceStorageGuard('scratch', {
+    observeAfterAbort: true, filesystem: async () => {
+      probes += 1;
+      return { bsize: 1_048_576, bavail: 2_000 };
+    },
+  });
+  try {
+    assert.equal(process.listenerCount('SIGUSR2'), before + 1);
+    process.emit('SIGUSR2');
+    assert.equal(guard.signal.reason, 'INTERRUPTED');
+    process.emit('SIGUSR2');
+    assert.equal(process.listenerCount('SIGUSR2'), before + 1);
+    assert.equal((await guard.finish()).stopReason, 'INTERRUPTED');
+    assert.equal(probes, 2);
+    assert.equal(process.listenerCount('SIGUSR2'), before);
+  } finally {
+    guard.stop();
+  }
+});
+
+test('readback can update minimum storage after an endurance schedule stop', async () => {
+  const mib = 1_048_576;
+  const samples = [510, 495];
+  const disk = await enduranceStorageGuard('fake-scratch', {
+    observeAfterAbort: true, filesystem: async () => ({ bsize: mib, bavail: samples.shift() }),
+  });
+  try {
+    assert.equal(disk.signal.reason, 'SCRATCH_SPACE_LOW');
+    assert.deepEqual(await disk.finish(), { minimumFreeMiB: 512, minimumObservedMiB: 495,
+      largestDropMiB: 15, stopThresholdMiB: 527, stopReason: 'SCRATCH_SPACE_LOW' });
+  } finally {
+    disk.stop();
+  }
+});
+
+test('a read threshold or required denial failure rejects a completed capacity sample', () => {
+  const passed = { withinProposedThresholds: true };
+  const exceeded = { withinProposedThresholds: false };
+  const denied = { accessChecksPassed: true };
+  const unexpectedDenial = { accessChecksPassed: false };
+  assert.equal(httpSamplesMeetThresholds([passed, { routeSamples: [passed, denied] }]), true);
+  assert.equal(httpSamplesMeetThresholds([exceeded]), false);
+  assert.equal(httpSamplesMeetThresholds([{ routeSamples: [exceeded, denied] }]), false);
+  assert.equal(httpSamplesMeetThresholds([{ routeSamples: [passed, unexpectedDenial] }]), false);
+  assert.equal(httpSamplesMeetThresholds([{ routeSamples: [passed],
+    routeSamplesByPhase: { normal: [passed], peak: [exceeded] } }]), false);
+});
+
+
+test('load admission yields once in an overdue full queue and accounts for any remaining drop', async () => {
+  const admission = capacityAdmission(1);
+  let pending = 1;
+  const completion = yieldLoop().then(() => { pending -= 1; });
+  assert.equal(admission.shouldYield(pending, false), true);
+  assert.equal(admission.shouldYield(pending, false), false);
+  await yieldLoop();
+  await completion;
+  const admitted = admission.record(59_999, 800, pending, true);
+  admitted.finished += 1;
+  assert.equal(admission.shouldYield(0, false), false);
+  assert.equal(admission.shouldYield(1, true), false);
+  assert.equal(admission.shouldYield(1, false), true);
+  assert.equal(admission.shouldYield(1, false), false);
+  admission.record(60_000, 850, 1, true);
+  admission.record(60_003.333, 852.334, 1, false);
+  admission.record(60_006.666, 851.003, 1, false);
+  assert.deepEqual(admission.summary(), { admitted: 1, finished: 1, droppedByScheduledMinute: { '2': 3 },
+    admissionByScheduledMinute: [
+      { minute: 1, scheduled: 1, admitted: 1, finished: 1, dropped: 0, capacityYields: 1, admittedAfterYield: 1,
+        maxAdmissionLagMs: 800 },
+      { minute: 2, scheduled: 3, admitted: 0, finished: 0, dropped: 3, capacityYields: 1, admittedAfterYield: 0,
+        maxAdmissionLagMs: 852.3, dropOffsetsMs: {
+          first: { scheduled: 60_000, observed: 60_850 },
+          last: { scheduled: 60_006.7, observed: 60_857.7 },
+        } },
+    ] });
+});
+
+test('the contractual peak replaces normal traffic on one fixed endurance clock', () => {
+  const full = enduranceSegments(86_400);
+  assert.deepEqual(full, [
+    { phase: 'normal', startSeconds: 0, durationSeconds: 43_200 },
+    { phase: 'peak', startSeconds: 43_200, durationSeconds: 600 },
+    { phase: 'normal', startSeconds: 43_800, durationSeconds: 42_600 },
+  ]);
+  assert.equal(capacityLoadSchedule(full, 'apiRequestsPerSecond').planned, 8_760_000);
+  assert.equal(capacityLoadSchedule(full, 'telemetryEventsPerSecond').planned, 20_094_000);
+  assert.throws(() => enduranceSegments(86_400, 1, 600), /profile peak/);
+  assert.throws(() => enduranceSegments(5, 4, 2), /within the phase/);
+
+  const short = capacityLoadSchedule(enduranceSegments(63, 59, 2), 'apiRequestsPerSecond');
+  assert.deepEqual(short.windows, [
+    { minute: 1, phase: 'normal', planned: 5_900 },
+    { minute: 1, phase: 'peak', planned: 300 },
+    { minute: 2, phase: 'peak', planned: 300 },
+    { minute: 2, phase: 'normal', planned: 200 },
+  ]);
+  assert.deepEqual(capacityLoadSchedule(enduranceSegments(5, 1, 2), 'telemetryEventsPerSecond').windows, [
+    { minute: 1, phase: 'normal', planned: 690 },
+    { minute: 1, phase: 'peak', planned: 1_200 },
+  ]);
+  const offsets = [...short.events()];
+  assert.equal(offsets.length, 6_700);
+  assert.equal(offsets[5_899].offsetMs, 58_990);
+  assert.deepEqual(offsets[5_900], { phase: 'peak', offsetMs: 59_000 });
+  assert.deepEqual(offsets[6_500], { phase: 'normal', offsetMs: 61_000 });
+  assert.equal(offsets.at(-1).offsetMs, 62_990);
+});
+
+test('endurance reconnect adds all vehicles to the normal telemetry rate on the same clock', () => {
+  const full = enduranceSegments(86_400);
+  const fullReconnect = enduranceReconnect(full);
+  assert.deepEqual(fullReconnect, { startSeconds: 43_800, durationSeconds: 60, additionalEvents: 12_000 });
+  const fullSchedule = capacityTelemetrySchedule(full, fullReconnect);
+  assert.equal(fullSchedule.planned, 20_106_000);
+  assert.deepEqual(fullSchedule.windows.filter(window => window.minute === 731), [
+    { minute: 731, phase: 'normal', planned: 13_800 },
+    { minute: 731, phase: 'reconnect', planned: 12_000 },
+  ]);
+  assert.throws(() => enduranceReconnect(full, 1), /contractual reconnect/);
+  assert.throws(() => enduranceReconnect(enduranceSegments(5, 3, 1), 2), /must fit/);
+
+  const short = enduranceSegments(63, 58, 1);
+  const schedule = capacityTelemetrySchedule(short, enduranceReconnect(short, 2));
+  const events = [...schedule.events()];
+  assert.equal(events.length, 63 * 230 + 370 + 400);
+  assert.ok(events.every((event, index) => index === 0 || event.offsetMs >= events[index - 1].offsetMs));
+  const bursts = events.filter(event => event.phase === 'reconnect');
+  assert.equal(bursts.length, 400);
+  assert.equal(bursts[0].offsetMs, 59_000);
+  assert.equal(bursts.at(-1).offsetMs, 60_995);
+  const admission = capacityAdmission(1, schedule.windows);
+  for (const event of events) admission.record(event.offsetMs, 0, 1, false, event.phase);
+  assert.deepEqual(admission.summary().admissionByPhase.reconnect,
+    { planned: 400, scheduled: 400, admitted: 0, finished: 0, dropped: 400, unreached: 0 });
+});
+
+test('mixed admission keeps absolute minutes, phase drops, and unreached work after the deadline', () => {
+  const schedule = capacityLoadSchedule(enduranceSegments(5, 1, 2), 'apiRequestsPerSecond');
+  const admission = capacityAdmission(1, schedule.windows);
+  const original = admission.record(10, 0, 0, false, 'normal');
+  admission.record(1_000, 0, 1, false, 'peak');
+  original.finished += 1;
+  admission.record(3_000, 0, 1, false, 'normal');
+  const result = admission.summary();
+  assert.deepEqual(result.droppedByScheduledMinute, { 1: 2 });
+  assert.deepEqual(result.admissionByPhase, {
+    normal: { planned: 300, scheduled: 2, admitted: 1, finished: 1, dropped: 1, unreached: 298 },
+    peak: { planned: 600, scheduled: 1, admitted: 0, finished: 0, dropped: 1, unreached: 599 },
+  });
+  assert.deepEqual(result.admissionByScheduledMinute.map(({ minute, phase }) => [minute, phase]),
+    [[1, 'normal'], [1, 'peak']]);
+});
+
+test('worker rehearsals refuse a nonlocal or nonfixture database before creating roles', async () => {
+  for (const connectionString of ['postgres://user@db.example:5432/capacity_concentrated',
+    'postgres://user@127.0.0.1:5432/charging',
+    'postgres://user@127.0.0.1:5432/capacity_concentrated?host=db.example']) {
+    await assert.rejects(prepareCapacityPlanWorkerRehearsals({
+      pool: { options: { connectionString }, query: () => assert.fail('unapproved database accessed') },
+    }), { name: 'AssertionError' });
+  }
+});
+
+for (const [option, expectedStage, evidence] of [
+  ['rehearseLostAck', 'worker_lost_ack', 'lostAcknowledgement'],
+  ['rehearseLeaseTakeover', 'worker_lease_takeover', 'leaseTakeover'],
+]) {
+  test(`an unverified ${expectedStage} rehearsal fails the endurance plan result without fallback`, async () => {
+    const signal = new AbortController().signal;
+    const actor = { tenant: { id: 'tenant' } };
+    const result = await measureEndurancePlans({
+      request: async (_actor, path) => path === 'energy-plans'
+        ? { status: 202, body: { id: 'fixture-job' } }
+        : { status: 200, body: { status: 'queued', result: null } },
+      fixtures: { owners: new Map([['tenant', actor]]), testVehicleIds: new Map([['car', 'resource']]) },
+      vehicles: [{ tenantId: 'tenant', vehicleId: 'car', siteId: 'site' }],
+      runFleetPlanJob: () => assert.fail('the rehearsal must not silently fall back'),
+      [option]: async (id, stop) => {
+        assert.equal(id, 'fixture-job');
+        assert.equal(stop, signal);
+        throw Error('No worker restart evidence');
+      },
+      durationSeconds: 1, intervalSeconds: 1, signal,
+    });
+    assert.equal(result.submitted, 1);
+    assert.equal(result.completed, 0);
+    assert.equal(result.failedStage, expectedStage);
+    assert.equal(result.allIntervalsCompleted, false);
+    assert.equal(result[evidence], null);
+  });
+}

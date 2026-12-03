@@ -1,0 +1,10 @@
+Vercel dpl_AFxSq2cyqbDRJGRaBzTj6c8sQ8cT · Flexexa db522f7 · 95 of 95 matched build files · production aliases flexexa.com and www.flexexa.com.
+ℹ pass 86
+ℹ fail 0
+ℹ skipped 0
+ℹ pass 62
+ℹ fail 0
+ℹ skipped 0
+Exact production-base Next + GoTrue 2.199.0 + PostgreSQL: only current AAL1 row revoked, old admin and Auth token denied, second session retained, 503 keeps cookie and permits retry.
+Production smoke passed: both domains, headers, protected routes, current admin logout and origin rejection, disabled customer and MFA routes, closed offers.
+Rollback deployment dpl_CEms9CDXTvWt9gjsHugwgxAM9Arv on 339ef58 was READY.

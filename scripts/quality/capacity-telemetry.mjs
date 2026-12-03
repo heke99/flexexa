@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
+import { setImmediate as yieldLoop, setTimeout as delay } from 'node:timers/promises';
+import { capacityAdmission, pendingLoadLimit } from './capacity-admission.mjs';
 import { profile } from './capacity-profile.mjs';
 import { capacityTimings } from './capacity-timings.mjs';
 
@@ -147,8 +148,19 @@ export function telemetryFixture({ EnergyService, storeEnergyShadow, simulatedEn
     }
   }
 
-  async function measure(kind, duration, { bounded = false, signal } = {}) {
-    const events = scheduledEvents(kind, duration);
+  function* mixedEvents(schedule) {
+    let index = 0;
+    let reconnect = 0;
+    for (const event of schedule.events()) {
+      const position = event.phase === 'reconnect' ? reconnect++ : index++;
+      const target = assets[position * 7_919 % assets.length];
+      yield { ...event, target, source: event.phase + '_observation', version: nextVersion++ };
+    }
+  }
+
+  async function measure(kind, duration,
+    { bounded = false, signal, schedule, started = performance.now(), startedAt = Date.now() } = {}) {
+    const events = schedule ? mixedEvents(schedule) : scheduledEvents(kind, duration);
     const timings = capacityTimings(bounded);
     const active = new Set();
     const perVehicle = new Map();
@@ -156,22 +168,28 @@ export function telemetryFixture({ EnergyService, storeEnergyShadow, simulatedEn
     const failures = {};
     let scheduled = 0;
     let dropped = 0;
+    const admission = capacityAdmission(pendingLoadLimit, schedule?.windows);
     let maxInFlight = 0;
-    const started = performance.now();
-    const startedAt = Date.now();
     for (const event of events) {
       if (signal?.aborted) break;
       const when = started + event.offsetMs;
       const waiting = when - performance.now();
       if (waiting > 0) await delay(waiting);
       if (signal?.aborted) break;
+      const yielded = admission.shouldYield(active.size, waiting > 0);
+      if (yielded) await yieldLoop();
+      if (signal?.aborted) break;
+      if (schedule && performance.now() >= started + duration * 1_000) break;
+      const window = admission.record(event.offsetMs, performance.now() - when, active.size, yielded, event.phase);
       scheduled += 1;
-      if (active.size >= 400) {
+      if (active.size >= pendingLoadLimit) {
         dropped += 1;
         continue;
       }
       const { target } = event;
-      const next = reading(target, event.version, startedAt + Math.floor(event.offsetMs));
+      // Sub-millisecond timer rounding can release an event before its scheduled wall time.
+      const reportedAt = Math.min(Date.now(), startedAt + Math.floor(event.offsetMs));
+      const next = reading(target, event.version, reportedAt);
       const adapter = simulatedEnergyAdapter({ ...simulation, getAsset: async () => next });
       const previous = perVehicle.get(target.vehicleId) ?? Promise.resolve();
       const operation = previous.then(async () => {
@@ -185,6 +203,7 @@ export function telemetryFixture({ EnergyService, storeEnergyShadow, simulatedEn
         const code = error.code ?? 'TELEMETRY_WRITE_ERROR';
         failures[code] = (failures[code] ?? 0) + 1;
       }).finally(() => {
+        window.finished += 1;
         active.delete(operation);
         if (perVehicle.get(target.vehicleId) === operation) perVehicle.delete(target.vehicleId);
       });
@@ -195,11 +214,11 @@ export function telemetryFixture({ EnergyService, storeEnergyShadow, simulatedEn
     await Promise.all(active);
     const observedSeconds = (performance.now() - started) / 1_000;
     return {
-      phase: kind, scheduledSeconds: duration, scheduled, committed: timings.count,
-      committedBySource, dropped, failures, maxInFlight, observedSeconds: Number(observedSeconds.toFixed(3)),
+      phase: schedule ? 'mixed' : kind, scheduledSeconds: duration, scheduled, committed: timings.count,
+      committedBySource, dropped, ...admission.summary(), failures, maxInFlight, observedSeconds: Number(observedSeconds.toFixed(3)),
       p95MsScheduledToShadowCommit: timings.percentile(0.95),
       allObservationsCommitted: !signal?.aborted && timings.count === scheduled,
-      ...(bounded ? { planned: duration * profile.load.normal.telemetryEventsPerSecond,
+      ...(bounded ? { planned: schedule?.planned ?? duration * profile.load.normal.telemetryEventsPerSecond,
         latencyMethod: 'bounded_hdr_3_significant_figures', clippedLatencies: timings.clipped } : {}),
     };
   }

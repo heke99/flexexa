@@ -62,15 +62,15 @@ function reconciledAllocation(result, site) {
 }
 
 export async function measureEndurancePlans({ request, fixtures, vehicles, db, runFleetPlanJob, solve,
-  durationSeconds, intervalSeconds, signal }) {
+  durationSeconds, intervalSeconds, signal, rehearseLostAck, rehearseLeaseTakeover, started = performance.now() }) {
   const companies = planningSites(vehicles, fixtures);
   const admission = capacityTimings(true), worker = capacityTimings(true);
   const precedingJobs = new Map();
   const plannedIntervals = Math.ceil(durationSeconds / intervalSeconds);
   const intervalMs = intervalSeconds * 1_000;
-  const started = performance.now();
   let submitted = 0, completed = 0, missedIntervals = 0, superseded = 0;
-  let reconciledVehiclePlans = 0, reconciledEnergyWh = 0, failedStage = null;
+  const leaseTakeoverIteration = rehearseLostAck ? 1 : 0;
+  let reconciledVehiclePlans = 0, reconciledEnergyWh = 0, failedStage = null, lostAcknowledgement, leaseTakeover;
 
   for (let iteration = 0; iteration < plannedIntervals && !signal.aborted; iteration += 1) {
     const scheduled = started + iteration * intervalMs;
@@ -110,10 +110,18 @@ export async function measureEndurancePlans({ request, fixtures, vehicles, db, r
         assert.equal(replaced.body.result, null);
         superseded += 1;
       }
-      stage = 'worker';
       const workerAt = performance.now();
-      const processed = await runFleetPlanJob(db, { solve });
-      assert.deepEqual(processed, { id, status: 'completed' });
+      if (rehearseLostAck && iteration === 0) {
+        stage = 'worker_lost_ack';
+        lostAcknowledgement = await rehearseLostAck(id, signal);
+      } else if (rehearseLeaseTakeover && iteration === leaseTakeoverIteration) {
+        stage = 'worker_lease_takeover';
+        leaseTakeover = await rehearseLeaseTakeover(id, signal);
+      } else {
+        stage = 'worker';
+        const processed = await runFleetPlanJob(db, { solve });
+        assert.deepEqual(processed, { id, status: 'completed' });
+      }
       worker.add(performance.now() - workerAt);
       stage = 'result';
       const finished = await request(actor, path);
@@ -131,7 +139,10 @@ export async function measureEndurancePlans({ request, fixtures, vehicles, db, r
   return { cadenceSeconds: intervalSeconds, plannedIntervals, submitted, completed, missedIntervals, superseded,
     matchedCompanies: precedingJobs.size, reconciledVehiclePlans, reconciledEnergyWh, failedStage,
     scheduledComplete: !signal.aborted && failedStage === null && completed + missedIntervals === plannedIntervals,
-    allIntervalsCompleted: completed === plannedIntervals,
+    allIntervalsCompleted: completed === plannedIntervals && (!rehearseLostAck || Boolean(lostAcknowledgement))
+      && (!rehearseLeaseTakeover || Boolean(leaseTakeover)),
+    ...(rehearseLostAck ? { lostAcknowledgement: lostAcknowledgement ?? null } : {}),
+    ...(rehearseLeaseTakeover ? { leaseTakeover: leaseTakeover ?? null } : {}),
     admissionP95Ms: admission.percentile(0.95), workerP95Ms: worker.percentile(0.95),
     latencyMethod: 'bounded_hdr_3_significant_figures' };
 }

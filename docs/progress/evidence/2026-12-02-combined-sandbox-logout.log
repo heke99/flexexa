@@ -1,0 +1,10 @@
+Flexexa 2a360581294e095222cb25b086a673468abecce1
+ℹ tests 106
+ℹ pass 106
+ℹ fail 0
+ℹ skipped 0
+ℹ tests 65
+ℹ pass 64
+ℹ fail 0
+ℹ skipped 1
+Production HTTP and mobile Chromium passed: failed bootstrap hides global action, empty bootstrap allows it, preview logs are sanitized, and three-session revocation works.

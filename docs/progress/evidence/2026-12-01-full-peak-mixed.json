@@ -1,0 +1,332 @@
+{
+  "exit": 2,
+  "revisions": {
+    "flexexa": "dbef25e744beb126a34a060b96ad02feaa97f864",
+    "charging": "d16c303a5f7d97c12c99be05d40140681fb150d6",
+    "chargingImplementationSha256": "bee96081bb9964c9ff3dc702d520463052b87210201556aa30bcfabe2b185e40"
+  },
+  "scenario": "concentrated",
+  "vehicles": 12000,
+  "pg": "18.6",
+  "gates": {
+    "schedule": true,
+    "read": false,
+    "telemetry": true,
+    "plans": true,
+    "reports": true,
+    "cdr": true,
+    "billing": true,
+    "storage": true
+  },
+  "segments": [
+    {
+      "phase": "normal",
+      "startSeconds": 0,
+      "durationSeconds": 60,
+      "apiRequestsPerSecond": 100,
+      "telemetryEventsPerSecond": 230
+    },
+    {
+      "phase": "peak",
+      "startSeconds": 60,
+      "durationSeconds": 600,
+      "apiRequestsPerSecond": 300,
+      "telemetryEventsPerSecond": 600
+    },
+    {
+      "phase": "normal",
+      "startSeconds": 660,
+      "durationSeconds": 120,
+      "apiRequestsPerSecond": 100,
+      "telemetryEventsPerSecond": 230
+    }
+  ],
+  "reconnect": {
+    "startSeconds": 660,
+    "durationSeconds": 60,
+    "additionalEvents": 12000
+  },
+  "http": {
+    "scheduled": 198000,
+    "planned": 198000,
+    "admission": {
+      "normal": {
+        "planned": 18000,
+        "scheduled": 18000,
+        "admitted": 18000,
+        "finished": 18000,
+        "dropped": 0,
+        "unreached": 0
+      },
+      "peak": {
+        "planned": 180000,
+        "scheduled": 180000,
+        "admitted": 179990,
+        "finished": 179990,
+        "dropped": 10,
+        "unreached": 0
+      }
+    },
+    "expected": 197990,
+    "unexpected": 10,
+    "wrongPayload": 0,
+    "unauthorizedSuccess": 0,
+    "worstRoutes": [
+      {
+        "phase": "peak",
+        "route": "GET /v1/partners/:partner/accounts/:privateAccount/vehicles",
+        "p95Ms": 72.2
+      },
+      {
+        "phase": "peak",
+        "route": "GET /v1/accounts/:account/vehicles?limit=100&search=:plate&verification=:state",
+        "p95Ms": 70.5
+      },
+      {
+        "phase": "peak",
+        "route": "GET /v1/accounts/:account/roaming-cost-periods/:month/vehicle-totals?limit=12[&cursor=:vehicle]",
+        "p95Ms": 69.3
+      },
+      {
+        "phase": "peak",
+        "route": "GET /v1/accounts/:account/roaming-cost-periods/:month?limit=1",
+        "p95Ms": 58.2
+      },
+      {
+        "phase": "peak",
+        "route": "GET /v1/accounts/:account/orders?limit=25",
+        "p95Ms": 54.7
+      }
+    ]
+  },
+  "telemetry": {
+    "committed": 413400,
+    "admission": {
+      "normal": {
+        "planned": 41400,
+        "scheduled": 41400,
+        "admitted": 41400,
+        "finished": 41400,
+        "dropped": 0,
+        "unreached": 0
+      },
+      "peak": {
+        "planned": 360000,
+        "scheduled": 360000,
+        "admitted": 360000,
+        "finished": 360000,
+        "dropped": 0,
+        "unreached": 0
+      },
+      "reconnect": {
+        "planned": 12000,
+        "scheduled": 12000,
+        "admitted": 12000,
+        "finished": 12000,
+        "dropped": 0,
+        "unreached": 0
+      }
+    },
+    "bySource": {
+      "normal_observation": 41400,
+      "peak_observation": 360000,
+      "reconnect_observation": 12000
+    },
+    "dropped": 0,
+    "failures": {},
+    "reconciliation": {
+      "shadowRows": 12000,
+      "meteredShadowRows": 3000,
+      "meteredFixtureVehicles": 3000,
+      "ownerVisibleVehicles": 12000,
+      "storedEnergyWh": 15422442000,
+      "expectedEnergyWh": 15422442000,
+      "incorrectRows": 0,
+      "history": {
+        "available": true,
+        "accounts": 1,
+        "observations": 413403,
+        "meteredObservations": 103353,
+        "exactReplayDeduplicated": true,
+        "lateObservationRetained": true,
+        "conflictingReplayExcluded": true,
+        "aggregateCheck": "count_and_sums_per_account"
+      }
+    }
+  },
+  "plan": {
+    "cadenceSeconds": 60,
+    "plannedIntervals": 13,
+    "submitted": 13,
+    "completed": 13,
+    "missedIntervals": 0,
+    "superseded": 12,
+    "matchedCompanies": 1,
+    "reconciledVehiclePlans": 312,
+    "reconciledEnergyWh": 1786200,
+    "failedStage": null,
+    "scheduledComplete": true,
+    "allIntervalsCompleted": true,
+    "lostAcknowledgement": {
+      "initialState": "queued",
+      "claimedState": "running",
+      "persistedState": "completed",
+      "firstWorkerExitSignal": "SIGKILL",
+      "restartedWorkerOutcome": "idle",
+      "attemptsBefore": 0,
+      "attemptsAfterRestart": 1,
+      "seriesRows": 1,
+      "claimPreserved": true,
+      "resultPreserved": true,
+      "workerRole": {
+        "role": "charging_worker",
+        "login": "capacity_plan_restart",
+        "rls": true,
+        "bypass": false
+      },
+      "durableMs": 342,
+      "restartMs": 83,
+      "separateWorkerConnectionsMax": 1
+    },
+    "leaseTakeover": {
+      "initialState": "queued",
+      "previousResult": null,
+      "firstWorkerExitSignal": "SIGKILL",
+      "beforeExpiryOutcome": "idle",
+      "leaseExpiry": "synthetic_timestamp_for_one_fixture",
+      "attemptsBeforeRecovery": 1,
+      "attemptsAfterRecovery": 2,
+      "replacementLease": true,
+      "workerAfterRecovery": "idle",
+      "seriesRows": 2,
+      "workerRole": {
+        "role": "charging_worker",
+        "login": "capacity_plan_restart",
+        "rls": true,
+        "bypass": false
+      },
+      "recoveryMs": 986,
+      "separateWorkerConnectionsMax": 1
+    },
+    "admissionP95Ms": 75.1,
+    "workerP95Ms": 432.9,
+    "latencyMethod": "bounded_hdr_3_significant_figures"
+  },
+  "report": {
+    "cadenceSeconds": 60,
+    "planned": 13,
+    "attempted": 13,
+    "accepted": 13,
+    "completed": 13,
+    "missed": 0,
+    "unreached": 0,
+    "detailPages": 26,
+    "expectedDenials": 2,
+    "observedDenials": 2,
+    "reconciledRows": 1417,
+    "reconciledEnergyWh": 4739410,
+    "reconciledCostExcludingVatMinor": 244491,
+    "failedStage": null,
+    "allReportsCompleted": true,
+    "p95Ms": 253.8,
+    "latencyMethod": "bounded_hdr_3_significant_figures"
+  },
+  "cdr": {
+    "cadenceSeconds": 60,
+    "planned": 13,
+    "attempted": 13,
+    "completed": 13,
+    "missed": 0,
+    "unreached": 0,
+    "originals": 13,
+    "corrections": 13,
+    "replays": 13,
+    "rejected": 39,
+    "failedStage": null,
+    "p95Ms": 83.3,
+    "reconciled": true,
+    "documents": 13,
+    "revisions": 26,
+    "accounts": 1,
+    "currentWh": 65728,
+    "currentCostExcludingVatMinor": 2261,
+    "historyWh": 130806,
+    "historyCostExcludingVatMinor": 4561,
+    "allImportsCompleted": true
+  },
+  "billing": {
+    "cadenceSeconds": 60,
+    "planned": 13,
+    "attempted": 13,
+    "completed": 13,
+    "missed": 0,
+    "unreached": 0,
+    "accepted": 26,
+    "processed": 26,
+    "failureStates": 13,
+    "paidStates": 13,
+    "replays": 13,
+    "denied": 2,
+    "failedStage": null,
+    "ingress": {
+      "role": "charging_ingress",
+      "login": "capacity_billing_ingress",
+      "rls": true,
+      "can_insert": true,
+      "can_read": false,
+      "can_change_subscription": false
+    },
+    "providerRetrievals": 104,
+    "inbox": {
+      "total": 26,
+      "processed": 26,
+      "invalid": 0
+    },
+    "reconciled": true,
+    "p95Ms": 111,
+    "allBillingCompleted": true
+  },
+  "storage": {
+    "guard": {
+      "minimumFreeMiB": 512,
+      "minimumObservedMiB": 7371,
+      "largestDropMiB": 560,
+      "stopThresholdMiB": 1072,
+      "stopReason": null
+    },
+    "initialMiB": 8984,
+    "finalRelationBytes": 141131776,
+    "database": {
+      "databaseBytes": 167081663,
+      "walBytes": 352321536,
+      "cumulativeTempBytes": 0
+    },
+    "minSampledFreeMiB": 7371,
+    "maxSampledWalMiB": 336,
+    "maxSampledBaseMiB": 181
+  },
+  "cpu": {
+    "samples": 788,
+    "activeMsByRole": {
+      "harness:other-child": 130.0,
+      "diagnostic:sampler": 2360.0,
+      "node:http-load-and-api": 520340.0,
+      "postgres:client-backend": 982850.0,
+      "outside-harness": 75730.0,
+      "postgres:postmaster": 60.0,
+      "postgres:background-writer": 120.0,
+      "postgres:wal-writer": 90.0,
+      "postgres:vacuum-worker": 90.0,
+      "postgres:startup-or-other": 40.0,
+      "postgres:checkpointer": 1000.0
+    },
+    "periods": 7880,
+    "throttledPeriods": 77
+  },
+  "markers": {
+    "CAPACITY_PHASE_START": 1796133858724,
+    "CAPACITY_PHASE_END": 1796134638722,
+    "CAPACITY_RECONCILED": 1796134640163,
+    "CAPACITY_READBACK_END": 1796134640167
+  }
+}

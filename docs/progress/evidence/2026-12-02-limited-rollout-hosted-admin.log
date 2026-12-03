@@ -1,0 +1,23 @@
+Vercel dpl_9PprgwqVjgP3bHbUZJBEEsRsKEhq · Flexexa 5f3293f · 113 matched build files.
+Boundary GET /api/admin/charging-inventory 401
+Boundary GET /api/admin/applications 401
+Boundary POST /api/admin/session 200
+Boundary GET /api/admin/applications 200
+Boundary GET /api/admin/charging-inventory 401
+Boundary GET /api/admin/applications 401
+Boundary POST /api/admin/session 200
+Boundary GET /api/admin/applications 200
+Boundary GET /api/admin/charging-inventory 401
+Boundary POST /api/admin/session/mfa 200
+Boundary POST /api/admin/session/mfa 200
+Boundary GET /api/admin/charging-inventory 200
+Boundary GET /api/admin/charging-inventory 200
+Boundary GET /api/admin/charging-inventory 403
+Boundary DELETE /api/admin/session 200
+Boundary GET /api/admin/charging-inventory 401
+Hosted TOTP displayed exactly two disposable companies. Two inventory audit events matched two receipts before the isolated membership was suspended.
+The first browser harness did not confirm the independent session. A separate hosted HTTPS check used two independently verified sessions and inspected both immediately after normal Next logout.
+{"logout":200,"removed":{"status":403,"error":"session_not_found","actor":false},"retained":{"status":200,"error":null,"actor":true},"expiredCookies":2}
+Protected hosted Next revoked only the presented Supabase session. The independent login remained active and was cleaned afterward.
+The disposable branch was deleted. Readback found only the default branch and nine zero fixture counts on the parent.
+The preview-only share was revoked and temporary preview values were retired. The temporary Git branch was removed.

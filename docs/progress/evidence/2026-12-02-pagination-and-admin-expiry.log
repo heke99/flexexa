@@ -1,0 +1,18 @@
+5f3293f5c997087cd554070b23a8d26f16081e62
+ℹ pass 107
+ℹ fail 0
+ℹ skipped 0
+ℹ pass 65
+ℹ fail 0
+ℹ skipped 0
+{"gate":"web-customer-account-browser","status":"passed","browser":"151.0.7922.173","checks":["keyboard account help keeps the same environment, with OTP off and on and no automatic credential request","signed-in personal profile download and privacy reference with idempotent retry","desktop password sign-in, account switching with a delayed product reply, session-local logout and storage","mobile MFA fallback, wrong code, late cancellation, AAL2 account and product reads, and reload","private order continuation and keyboard refresh of backend-confirmed payment status","denied account reads immediately revalidate role and membership","account-scoped recent charging and details, keyboard access and stale cross-account replies discarded","session history continuation, retry preserving first page, and terminal page","mobile charging history empty state and immediate clearing after Commerce denies a removed membership","scoped order status, stale response fencing and paginated vehicles","foreground retains product request confirmation and enforces refreshed account role","opt-in email OTP, throttled resend, wrong code, stale verification cleanup and correct account","public offline fallback, no stored or queued account traffic, and a fresh identity after reconnect","keyboard personal account setup, safe retry, and membership confirmation across foreground refresh","privacy session revocation clears the active account and shows sign-in"]}
+Expired primary plus live bound proof: inventory HTTP 200; GoTrue session revoked false.
+Official GoTrue v2.199.0 verified password AAL1, first TOTP enrollment and AAL2, then revoked that session.
+Verified Next admin step-up against real Auth: verified factor, live expiry, signed same-session AAL2 and two companies through real Edge and PostgreSQL gates.
+Expired primary plus live bound proof: inventory HTTP 401; GoTrue session revoked true.
+Verified role revocation, Next logout denies both current Auth tokens, repeated logout preserves a separate session, and no local Auth fixtures remain.
+desktop: legacy no-mail row displayed; malformed page rejected and retried; logout hides data and ignores delayed results.
+mobile: legacy no-mail row displayed; malformed page rejected and retried; logout hides data and ignores delayed results.
+Verified local platform inventory: two tenants, live MFA/role, exact actor/receipt, audit rollback and unchanged legacy grants.
+Verified production Next TOTP step-up, cookie isolation, session binding and revoked inventory access.
+Verified desktop and mobile Chromium admin password login, inventory, wrong code, revoked role and logout.

@@ -1,0 +1,8 @@
+Commerce 0654bf8 · canonical production API · CloudFormation f08-0654bf8-prod-api-only-20261202 · UPDATE_COMPLETE.
+The whole original template matched after replacing only Resources.Function.Properties.Code.S3Key. AWS represented API Gateway IntegrationUri as a derived update with no replacement.
+API CodeSha256 eUXSLnxSOPYhqjPMEzJevvHnRDO+8DQnbYd0pppQfSY=; worker and ingress hashes matched before and after.
+Native index 065 journalled; both schema indexes valid and ready; forced RLS verified on canonical app_sessions.
+Unauthenticated account, security and revoke-all 401 no-store; production live and ready 200.
+{"result":"passed","checks":["two_distinct_active_sessions","explicit_global_logout","both_old_access_and_refresh_denied","fresh_session_usable"],"cleanup_failures":[]}
+After the live proof, the marked identity owned no account or membership; no active test sessions remained. Three revoked Commerce sessions were read back.
+Final readback: 34 of 34 targeted Auth, Commerce and sandbox checks returned zero after cleanup.

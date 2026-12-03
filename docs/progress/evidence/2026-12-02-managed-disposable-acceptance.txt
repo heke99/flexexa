@@ -1,0 +1,22 @@
+Scope: disposable Supabase branch of flexexa-dev, created without data. All test identities and companies were synthetic.
+The branch was empty before provisioning. Three verified password identities signed in through the hosted Auth API.
+The operator enrolled TOTP and received a signed AAL2 session. Challenge and verification used the same TLS connection.
+Hosted PostgREST with original policies:
+  anonymous 401
+  invalid signature 401
+  tenant A 200, exactly its own event
+  tenant B 200, exactly its own event
+  operator AAL1 200, zero events
+  operator AAL2 200, exactly the platform event
+Hosted Edge v4 admin inventory:
+  no session 401, operator AAL1 403, tenant owner 403, operator AAL2 200 with two companies
+  SQL readback: one audit row, one receipt row, one matching pair
+Hosted Edge v4 email queue and Resend simulator:
+  repeated submit created one simulator application, one scoped queue claim, and unchanged public statistics
+  Resend receipt 01a2357d-0a52-7cda-9a34-0ecca334d59d, simulator status delivered
+  first finish updated one row, repeated finish updated zero
+  SQL readback: one marked application and one matching sent queue row
+After local GoTrue logout, the previous AAL2 credential returned zero platform rows, while both tenants retained exactly their own events.
+The original two audit SELECT policies were present for the hosted test. No combined policy was accepted through the hosted gateway.
+The disposable branch was deleted successfully. The follow-up list showed its removal and the default project still present.
+The original project contained zero users and zero applications with the disposable fixture markers.

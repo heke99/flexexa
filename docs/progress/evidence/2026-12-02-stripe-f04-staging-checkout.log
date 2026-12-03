@@ -1,0 +1,19 @@
+F-04 staging checkout. Stockholm 2026-12-02.
+Commerce scoped checkout: one company-independent personal test account and one product.
+Exact synthetic owner, personal account and vehicle verified by sandbox API.
+Commerce Worker created one verified Stripe test Checkout.
+Submitted one Stripe test-mode Checkout using the documented sandbox card.
+Commerce accepted the paid staged Checkout and activated the contract.
+Stripe Staging: complete, paid, test mode, 166000 SEK minor units, one recurring inclusive v5 price.
+Commerce: one order, one processed signed Checkout event, accepted v5 terms and explicit early start, subscription active and paid. Paid period 2026-12-02T16:53:04Z through 2027-01-02T16:53:04Z.
+Order-scoped Commerce product disabled. Zero buyable ordinary v5 catalog entries, fixture sessions, refresh tokens, platform roles or production Commerce identities.
+December meter month closes 2026-12-31T23:00:00Z. Renewal payment and credit proof pending.
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ skipped 0
+ℹ tests 20
+ℹ pass 20
+ℹ fail 0
+ℹ skipped 0
+Stripe preparation: customer and subscription marked with the exact run, customer email null, neither object linked to a test clock. Temporary CloudFormation stack, Lambda, IAM role and exact S3 bundle removed and read back.

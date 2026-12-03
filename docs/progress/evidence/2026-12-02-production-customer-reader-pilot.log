@@ -1,0 +1,19 @@
+Flexexa customer reader pilot, Stockholm 2026-12-02
+Production: 25c92fcd4a5698a91d291c684b18904a287d819b / dpl_6NYoFLLBDMAApps7DJTrWG1YNxos, 106/106 source digests matched.
+Protected preview: dpl_DFRZd4QZ3PBHiBrg82q7PVAxxhFo, 106/106 source digests matched.
+Local production build, type check and lint passed.
+ℹ tests 108
+ℹ pass 108
+ℹ fail 0
+ℹ skipped 0
+ℹ tests 66
+ℹ pass 66
+ℹ fail 0
+ℹ skipped 0
+Pilot passed: two exact owners, four scoped reads each, both cross-account denials, ordinary signed-in identity denied, all mutations closed and revoked token denied. Standard portal routing and CSP verified.
+Mobile Chromium passed: pilot login, account, charging history, product read, write actions absent and normal logout; a confirmed non-pilot login was denied by the API and returned to sign-in.
+Pilot passed: two exact owners, four scoped reads each, both cross-account denials, ordinary signed-in identity denied, all mutations closed and revoked token denied. Standard portal routing and CSP verified.
+Mobile Chromium passed: pilot login, account, charging history, product read, write actions absent and normal logout; a confirmed non-pilot login was denied by the API and returned to sign-in.
+Production smoke passed: both domains, headers, protected routes, current admin logout and origin rejection, unauthenticated customer denied and MFA routes disabled, closed offers.
+Final production database: 2 exact verified personal account owners. No orders, subscriptions, vehicles, charging sessions, fixture Auth sessions or fixture refresh tokens. Control user and identities in Auth and both Commerce schemas: 0.
+Preview cleanup: share links revoked, unauthenticated preview returned HTTP 302, seven temporary environment values overwritten, temporary remote branch absent.

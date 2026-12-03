@@ -1,0 +1,12 @@
+✔ Exact customer preview renders sealed paid SEK and recovers from malformed Commerce orders (5913.414171ms)
+ℹ A sealed, paid PostgreSQL order rendered 1 660,00 kr; pending and blocked prices remained hidden even when sent by the transport fixture
+ℹ Malformed pending agreement withheld the entire list, returned correlated 503/no-store, and recovered through the normal Retry button; foreign account denied
+ℹ Local Auth identity removed; disposable PostgreSQL cluster discarded below
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 6189.187614

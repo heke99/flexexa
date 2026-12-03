@@ -1,0 +1,30 @@
+Flexexa synthetic company pilot. Stockholm 2026-12-02.
+Sandbox HTTPS: three real Auth sign-ins, verified personal owners, all denied platform company creation.
+Sandbox HTTPS locked: verified company ownership, exact product grants, energy and order gates, vehicle and session reads, and no administrator access.
+Sandbox HTTPS preapi: verified company ownership, exact product grants, energy and order gates, vehicle and session reads, and no administrator access.
+Sandbox HTTPS granted: verified company ownership, exact product grants, energy and order gates, vehicle and session reads, and no administrator access.
+All 24 cross-company API reads denied. No order, market grant, provider operation or partner client created.
+Mobile Chromium passed for charging: exact company, expected products, no write controls, session-local logout.
+Mobile Chromium passed for optimization: exact company, expected products, no write controls, session-local logout.
+Mobile Chromium passed for combined: exact company, expected products, no write controls, session-local logout.
+Sandbox HTTPS revoked: verified company ownership, exact product grants, energy and order gates, vehicle and session reads, and no administrator access.
+Both deployed APIs accepted and read back the canonical charging product key, rejected the old sandbox alias, and prevented owner self-grants.
+Sandbox migration 20261202141714: historical grant, request and decision preserved under the canonical key.
+Sandbox Commerce 85b7660: UPDATE_COMPLETE, Lambda CrltTl1dApi+KsD1Q+2z+HffNG1B4DByumhMMAewTvc=, same worker, ingress and gateway integration.
+Sandbox Energy c844dd3: API and worker healthy, ECR scan complete with zero findings, sha256:cebcb075e0b957d9b4909757cf5b8b5c3087f5e3db8fdd111ccc037bc3affb2e.
+Cleanup: 41 zero counts across Auth, sandbox and canonical Commerce.
+ℹ tests 437
+ℹ pass 436
+ℹ fail 0
+ℹ skipped 1
+ℹ tests 2
+ℹ pass 2
+ℹ fail 0
+ℹ skipped 0
+ℹ tests 17
+ℹ pass 17
+ℹ fail 0
+ℹ skipped 0
+Stripe Staging clock created, advanced 120 seconds, read back ready and deleted. GET after deletion returned 404. Temporary AWS resources deleted.
+F-04: no marked paid v5 Checkout fixture with a closed period.
+F-01: 1206 MiB available on local disk, 9562 MiB required.

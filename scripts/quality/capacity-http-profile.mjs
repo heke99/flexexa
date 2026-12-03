@@ -31,13 +31,14 @@ function summarize({ calls, totalMs, values }) {
   };
 }
 
-export function capacityHttpProbe(pool, telemetryPool) {
+export function capacityHttpProbe(pool, telemetryPool, timeline) {
   const scope = new AsyncLocalStorage();
   const eventLoop = monitorEventLoopDelay({ resolution: 10 });
   let measurements;
   let initialUtilization;
 
   function capture(group, name, elapsed) {
+    timeline?.capture(group, name, elapsed);
     if (measurements) {
       const key = `${group}:${name}`;
       if (!measurements.has(key)) measurements.set(key, { calls: 0, totalMs: 0, values: [] });
@@ -70,9 +71,13 @@ export function capacityHttpProbe(pool, telemetryPool) {
       async connect() {
         const group = scope.getStore() ?? 'unscoped';
         const client = await timed(group, 'pool-wait', () => target.connect(), name);
+        const acquired = timeline && performance.now();
         return {
           query(sql, args) { return timed(group, queryType(sql), () => client.query(sql, args)); },
-          release() { return client.release(); },
+          release() {
+            if (timeline) timeline.capture(name, 'connection-hold', performance.now() - acquired);
+            return client.release();
+          },
         };
       },
     };

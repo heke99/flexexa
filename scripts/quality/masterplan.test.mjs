@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {analyze} from './impact-core.mjs';
 import {scanMasterplan,assessMasterplan} from './masterplan-core.mjs';
 const root=path.resolve(import.meta.dirname,'../..'),snapshot='a'.repeat(64);
@@ -48,10 +49,42 @@ for(const [name,change] of [
  ['duplicate assessment',v=>v.assessments.push(v.assessments[0])],['duplicate proof',v=>v.evidence.push(v.evidence[0])],
 ])test(`evidence rejects ${name}`,()=>{const v=complete();change(v);assert.throws(()=>assessMasterplan(scan,v,snapshot));});
 test('complete recorded evidence is distinct from online verification and deployment authority',()=>{const result=assessMasterplan(scan,complete(),snapshot);assert.equal(result.recorded_plan_ready,true);assert(result.limitations.some(x=>x.includes('does not authenticate')));});
+
+const localArtifact=Buffer.from('Local test run passed.\n');
+const localReference='docs/progress/evidence/local-run.txt';
+function localProof(){
+ const value=complete();
+ value.evidence[0].checks=[{kind:'local',head_sha:'b'.repeat(40),command:'node --test',conclusion:'success',reference:localReference,
+  sha256:createHash('sha256').update(localArtifact).digest('hex')}];
+ return value;
+}
+test('local proof records a verified check with matching artifact bytes',()=>{
+ const result=assessMasterplan(scan,localProof(),snapshot,{readLocalEvidence(file){assert.equal(file,localReference);return localArtifact;}});
+ assert.equal(result.recorded_plan_ready,true);
+});
+test('local proof requires available, nonempty bytes and rejects tampering',()=>{
+ const value=localProof();
+ assert.throws(()=>assessMasterplan(scan,value,snapshot),/PLAN_LOCAL_EVIDENCE_UNREADABLE/u);
+ assert.throws(()=>assessMasterplan(scan,value,snapshot,{readLocalEvidence:()=>Buffer.alloc(0)}),/PLAN_LOCAL_EVIDENCE_UNREADABLE/u);
+ assert.throws(()=>assessMasterplan(scan,value,snapshot,{readLocalEvidence:()=>Buffer.from('Changed output.')}),/PLAN_LOCAL_EVIDENCE_DIGEST_MISMATCH/u);
+});
+test('local proof rejects unsafe references before accessing files',()=>{
+ const value=localProof();
+ value.evidence[0].checks[0].reference='docs/progress/../outside.txt';
+ assert.throws(()=>assessMasterplan(scan,value,snapshot,{readLocalEvidence:()=>assert.fail('Unexpected file access')}),/PLAN_CHECK_EVIDENCE_INVALID/u);
+});
+test('local proof still requires success and a current implementation for verified points',()=>{
+ const value=localProof();
+ const inputs={readLocalEvidence:()=>localArtifact};
+ assert.throws(()=>assessMasterplan(scan,value,'c'.repeat(64),inputs),/PLAN_STALE_EVIDENCE/u);
+ value.evidence[0].checks[0].conclusion='failure';
+ assert.throws(()=>assessMasterplan(scan,value,snapshot,inputs),/PLAN_CHECK_EVIDENCE_INVALID/u);
+});
 test('actual locked master is fully inventoried and no complete-phase status is invented',()=>{
  const actual=scanMasterplan(fs.readFileSync(path.join(root,'FLEXEXA_MASTER_BUILD_PROMPT_V1.md'),'utf8'));
  const v=JSON.parse(fs.readFileSync(path.join(root,'docs/progress/masterplan-coverage.json'),'utf8'));
- const report=assessMasterplan(actual,v,snapshot);assert.equal(report.recorded_plan_ready,false);assert.equal(report.sections.length,88);assert.equal(report.phases.length,14);
+ const report=assessMasterplan(actual,v,snapshot,{readLocalEvidence:file=>fs.readFileSync(path.join(root,file))});
+ assert.equal(report.recorded_plan_ready,false);assert.equal(report.sections.length,88);assert.equal(report.phases.length,14);
 });
 
 test('real CLI coverage succeeds but current whole-plan readiness refuses approval',()=>{

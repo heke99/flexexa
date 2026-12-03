@@ -1,0 +1,17 @@
+Web 5f3293f5c997087cd554070b23a8d26f16081e62
+Commerce 0654bf85db6414d89b9798492c3d6c93bea4a9a6
+✔ Mobile Chromium and Next respect GoTrue and Commerce account and session boundaries (9945.180235ms)
+ℹ F26: malformed real Commerce product response returned classified 503, UI retried to the PG-backed license, foreign tenant returned 403
+ℹ F30: 26 real PG vehicle rows rendered through a 25+1 Commerce cursor, foreign tenant 403, authorized other tenant rejected the cursor with 400, own scope still 200
+ℹ Two isolated mobile Chromium sessions opened the same history through Next and rejected another account
+ℹ Exact sandbox browser cancellation made no revocation; explicit confirmation returned 200, no-store and one sanitized upstream-success diagnostic
+ℹ Commerce revoke-all returned 200; two app sessions revoked, two provider sessions removed, both access and refresh tokens denied
+ℹ Fresh password login opened the same account and its session history
+ℹ Verified zero Auth user/session/refresh rows and zero Commerce fixture rows
+ℹ pass 1
+ℹ fail 0
+ℹ skipped 0
+Official GoTrue v2.199.0 verified password AAL1, first TOTP enrollment and AAL2, then revoked that session.
+Verified Next admin step-up against real Auth: verified factor, live expiry, signed same-session AAL2 and two companies through real Edge and PostgreSQL gates.
+Expired primary plus live bound proof: inventory HTTP 401; GoTrue session revoked true.
+Verified role revocation, Next logout denies both current Auth tokens, repeated logout preserves a separate session, and no local Auth fixtures remain.

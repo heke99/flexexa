@@ -1,0 +1,23 @@
+▶ GoTrue and PostgREST verify F-06 audit isolation with actual signed sessions
+  ✔ original policies over actual HTTP (46.53343ms)
+  ✔ combined policy observes tenant and platform role revocation (62.402897ms)
+  ✔ restored policies and logout deny a previously accepted AAL2 token (119.864605ms)
+✔ GoTrue and PostgREST verify F-06 audit isolation with actual signed sessions (2378.545619ms)
+ℹ Official GoTrue 2.199.0 and PostgREST 16.6, PostgreSQL 17.6
+▶ F-06 audit policy consolidation preserves two tenant and platform authorities with live revocation
+  ✔ read-only preflight distinguishes a real AAL2 test session from local role claims (14.26336ms)
+  ✔ separate hosted policy definitions (108.127734ms)
+  ✔ rollback-only split proof with existing disposable Auth session (44.241269ms)
+  ✔ combined policy (91.424815ms)
+  ✔ rollback-only combined proof leaves Auth and policy catalogue unchanged (37.385316ms)
+  ✔ restored policies (79.183773ms)
+✔ F-06 audit policy consolidation preserves two tenant and platform authorities with live revocation (1081.793335ms)
+ℹ PostgreSQL 17.6
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3626.570557

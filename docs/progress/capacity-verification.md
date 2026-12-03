@@ -546,3 +546,31 @@ Auth-provet hittade även ett ordningsfel i global utloggning. På tidigare kod 
 ### WAL-kompression i ett separat mätprov
 
 Fyra körningar på PostgreSQL 18.6 och laddrevision `bd44a12` jämförde `wal_compression` av och `pglz` med 12 000 resurser. `fsync`, `full_page_writes` och `synchronous_commit` var aktiva i båda fallen. Första skrivomgången efter checkpoint genererade cirka 17,0 MB WAL utan kompression och 13,4 MB med `pglz`, cirka 21 procent mindre. I senare omgångar var skillnaden liten. Samtliga fyra körningar stämde av 48 000 rader och 318 024 000 Wh. Telemetritabell och index tog lika mycket plats. Provet mätte genererad WAL och gav inget nytt värde för högsta samtidiga lagringsbehov. Dygnsprovets förkontroll ligger därför kvar på 9 557 MiB. Prov mot `/workspace`, `/tmp` och `/dev/shm` gav 418, 516 respektive 9 003 MiB ledigt. Alla 20 lokala profil- och lagringsprov passerade. [Mätresultat](/tmp/f01-wal-compression.0Gclug/result.json)
+
+### Slutavstämning av det lokala dygnsprovet
+
+Verktyget `scripts/quality/capacity-endurance-readback.mjs` läser både körledarens slutstatus och den råa rapporten. Det kontrollerar 8 760 000 planerade HTTP-försök, 20 106 000 telemetriobservationer, trösklar per fas, databasens avstämning och samtliga fyra jobblaster. Det lämnar provet öppet när slutstatusen saknas. Kod 0 anger godkänd lokal körning, kod 2 visar underkänd slutavstämning och kod 3 anger att slutstatus saknas.
+
+```sh
+node scripts/quality/capacity-endurance-readback.mjs "$run_directory" "$charging_revision"
+```
+
+När körledaren stoppar ett pågående Linux-prov ska den spara stopporsaken och använda `SIGUSR2` efter fasmarkören `CAPACITY_PHASE_START`. Med Docker `--init` och Node som direkt barn, till exempel via `exec node …`, går signalen till lastköraren. `docker kill --signal=USR2 "$container_id"` stoppar schemaläggningen och låter pågående arbete och PostgreSQL-avstämningen avslutas. Rapporten anger `INTERRUPTED` och exitkod 2 för det avbrutna provet. `SIGTERM` och `SIGINT` startar även det inbäddade PostgreSQL-paketets databasstopp och kan ge en tom rapport. En nödgräns före fasmarkören stoppar klustret direkt, eftersom lastfasen ännu inte har startat.
+
+Behåll de yttre minnesreserverna och den befintliga tidsgränsen på 300 sekunder från första stoppsignal. Om samma disponibla container fortfarande kör efter tidsgränsen skickar körledaren `SIGKILL`. Spara båda signalhändelserna, rårapporten och slutstatus på den kvarhållna värdvolymen. Rapporten beskriver en avbruten körning även om all antagen last gick att stämma av.
+
+En syntetisk godkänd rapport passerade verifieraren. En saknad telemetriobservation och ett fel i körledarens slutstatus avvisades separat. Körverktygets beslut gäller det koncentrerade lokala dygnsprovet.
+
+Den 2 december stoppade minnesvakten dygnsprovet efter 75 917 sekunder. Ledigt minne i värdmiljön sjönk till 1 336 MiB mot gränsen 1 536 MiB. Containern gav exitkod 1 och rårapporten var tom. Provet behöver köras om. Ett separat avbrottsprov via `SIGUSR2` stämde av 247 nya telemetriobservationer och 250 historikrader inklusive tre förinlästa rader. Det skrev en rapport på 8 110 byte och gav väntad exitkod 2. Docker med `--init` vidarebefordrade signalen och 27 lokala testfall passerade. Nästa dygnsprov behöver minst 9 562 MiB på en diskbaserad testvolym.
+
+En ny inventering den 2 december uppmätte 1 200 MiB på den diskbaserade arbetsytan. Det optimistiska utrymmet efter återvinning av samtliga inventerade byggkataloger utanför aktiva miljöer var 8 642 MiB, fortfarande 920 MiB under kravet. De minnesbaserade volymerna låg också under kravet. Ingen ny lastkörning startades.
+
+### Diskbaserad körvolym den 2 december
+
+Verifierade byggcachekataloger, installerade beroenden i inaktiva provcheckouter och nedstängda lokala `charging_test`-kluster rensades. Testloggar och källkod sparades. Två oanvända Docker-volymer med PostgreSQL arkiverades privat. Arkivens innehåll och numeriska filmetadata jämfördes med de skrivskyddade originalen före borttagning. Arkiven och deras SHA-256-värden finns kvar på arbetsytan.
+
+Den ordinarie lagringsförkontrollen passerade på den diskbaserade arbetsytan med 12 098 MiB ledigt mot kravet på 9 562 MiB.
+
+Det diskbaserade dygnsprovet med 12 000 fordon startade lastfasen den 2 december kl. 18.25 svensk tid. Körningen använder Flexexa `056be02` och laddrepo `c98a41a`. Den isolerade lokala PostgreSQL-körningen håller ordinarie minnes- och diskreserver. Läs slutstatusen tillsammans med rårapporten med det versionsbundna avstämningsverktyget. [Pågående körning](../../../scratch/f01-native-disk-day.zdPknS/)
+
+Första minutens avläsning visade aktiv lastfas, 11 994 MiB ledigt på testdisken och 8 028 MiB kvar till värdmiljöns minnesgräns. Den fasta 24-timmarsfasen väntas sluta den 3 december kl. 18.25 svensk tid. Slutavstämningen följer efter lastfasen. En engångskörning för att läsa slutrapporten är registrerad till den 3 december omkring kl. 20.00 svensk tid.

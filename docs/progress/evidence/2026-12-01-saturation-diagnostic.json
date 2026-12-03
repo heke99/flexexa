@@ -1,0 +1,531 @@
+{
+  "baseline": {
+    "exit": 2,
+    "revisions": "d16c303a5f7d97c12c99be05d40140681fb150d6",
+    "sourceSha": "2800106545c3b5e50b56af3f5f86ac7bc13c6bcec75b87be95f3e31eacf7174f",
+    "vehicles": 12000,
+    "clock": {
+      "PEAK_DIAGNOSTIC_START": 1796141131911
+    },
+    "gate": false,
+    "requests": 6000,
+    "expected": 6000,
+    "drops": 0,
+    "dropOffsets": [],
+    "maxPending": 364,
+    "peakTelemetry": {
+      "peak_observation": 12000
+    },
+    "telemetryP95Ms": 261.7,
+    "maxRouteP95Ms": 1741.8,
+    "maxRouteP99Ms": 1784.5,
+    "maxEventLoopMs": 40.34,
+    "maxGCms": 28.92,
+    "maxSampledApiWaiters": 326,
+    "maxWindowApiPoolWaitMs": 656.22,
+    "peakThrottles": 0,
+    "peakOutsideCpuMs": 220.0,
+    "outsideTop": [
+      [
+        "python3",
+        60.0
+      ],
+      [
+        "codex-linux-san",
+        60.0
+      ],
+      [
+        "codex",
+        60.0
+      ],
+      [
+        "containerd",
+        20.0
+      ],
+      [
+        "curl",
+        20.0
+      ]
+    ],
+    "diagnosticWindows": [
+      {
+        "fromMs": 5000.6,
+        "toMs": 6001.07,
+        "cpuThrottle": 0,
+        "loopMaxMs": 17.99,
+        "gcMaxMs": 8.26,
+        "pending": 194,
+        "arrivalLag": 6.56,
+        "apiWaiting": 109,
+        "apiPoolP95Ms": 281.2,
+        "apiPoolMaxMs": 290.69,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 1044.34
+      },
+      {
+        "fromMs": 6001.07,
+        "toMs": 7000.49,
+        "cpuThrottle": 0,
+        "loopMaxMs": 11.43,
+        "gcMaxMs": 5.17,
+        "pending": 119,
+        "arrivalLag": 4.4,
+        "apiWaiting": 0,
+        "apiPoolP95Ms": 165.6,
+        "apiPoolMaxMs": 177.53,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 594.09
+      },
+      {
+        "fromMs": 7000.49,
+        "toMs": 8000.54,
+        "cpuThrottle": 0,
+        "loopMaxMs": 12.49,
+        "gcMaxMs": 5.13,
+        "pending": 10,
+        "arrivalLag": 3.37,
+        "apiWaiting": 0,
+        "apiPoolP95Ms": 1.1,
+        "apiPoolMaxMs": 6.46,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 48.36
+      },
+      {
+        "fromMs": 8000.54,
+        "toMs": 9000.56,
+        "cpuThrottle": 0,
+        "loopMaxMs": 11.93,
+        "gcMaxMs": 4.55,
+        "pending": 9,
+        "arrivalLag": 2.62,
+        "apiWaiting": 0,
+        "apiPoolP95Ms": 0.2,
+        "apiPoolMaxMs": 7.45,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 40.41
+      },
+      {
+        "fromMs": 9000.56,
+        "toMs": 10000.66,
+        "cpuThrottle": 0,
+        "loopMaxMs": 13.36,
+        "gcMaxMs": 6.59,
+        "pending": 10,
+        "arrivalLag": 3.92,
+        "apiWaiting": 0,
+        "apiPoolP95Ms": 1.7,
+        "apiPoolMaxMs": 7.85,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 46.22
+      },
+      {
+        "fromMs": 10000.66,
+        "toMs": 11000.6,
+        "cpuThrottle": 0,
+        "loopMaxMs": 11.34,
+        "gcMaxMs": 4.33,
+        "pending": 8,
+        "arrivalLag": 3.62,
+        "apiWaiting": 0,
+        "apiPoolP95Ms": 1.9,
+        "apiPoolMaxMs": 5,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 47.27
+      },
+      {
+        "fromMs": 11000.6,
+        "toMs": 12000.58,
+        "cpuThrottle": 0,
+        "loopMaxMs": 14.36,
+        "gcMaxMs": 4.06,
+        "pending": 34,
+        "arrivalLag": 5.6,
+        "apiWaiting": 4,
+        "apiPoolP95Ms": 42.9,
+        "apiPoolMaxMs": 56.58,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 151.07
+      },
+      {
+        "fromMs": 12000.58,
+        "toMs": 13000.72,
+        "cpuThrottle": 0,
+        "loopMaxMs": 14.02,
+        "gcMaxMs": 4,
+        "pending": 17,
+        "arrivalLag": 9.14,
+        "apiWaiting": 1,
+        "apiPoolP95Ms": 14.1,
+        "apiPoolMaxMs": 27.07,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 73.43
+      },
+      {
+        "fromMs": 13000.72,
+        "toMs": 14000.7,
+        "cpuThrottle": 0,
+        "loopMaxMs": 13.25,
+        "gcMaxMs": 4.12,
+        "pending": 11,
+        "arrivalLag": 2.3,
+        "apiWaiting": 0,
+        "apiPoolP95Ms": 3.1,
+        "apiPoolMaxMs": 10.39,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 51.58
+      }
+    ]
+  },
+  "cpu": {
+    "exit": 2,
+    "revisions": "d16c303a5f7d97c12c99be05d40140681fb150d6",
+    "sourceSha": "2800106545c3b5e50b56af3f5f86ac7bc13c6bcec75b87be95f3e31eacf7174f",
+    "vehicles": 12000,
+    "clock": {
+      "PEAK_DIAGNOSTIC_START": 1796141161375
+    },
+    "gate": false,
+    "requests": 6000,
+    "expected": 6000,
+    "drops": 0,
+    "dropOffsets": [],
+    "maxPending": 175,
+    "peakTelemetry": {
+      "peak_observation": 12000
+    },
+    "telemetryP95Ms": 16.3,
+    "maxRouteP95Ms": 729,
+    "maxRouteP99Ms": 828.3,
+    "maxEventLoopMs": 63.14,
+    "maxGCms": 12.88,
+    "maxSampledApiWaiters": 146,
+    "maxWindowApiPoolWaitMs": 299.16,
+    "peakThrottles": 42,
+    "peakOutsideCpuMs": 7870.0,
+    "outsideTop": [
+      [
+        "python3",
+        7810.0
+      ],
+      [
+        "codex",
+        30.0
+      ],
+      [
+        "codex-linux-san",
+        20.0
+      ],
+      [
+        "containerd",
+        10.0
+      ]
+    ],
+    "diagnosticWindows": [
+      {
+        "fromMs": 5999.41,
+        "toMs": 6999.96,
+        "cpuThrottle": 0,
+        "loopMaxMs": 15.52,
+        "gcMaxMs": 6.77,
+        "pending": 8,
+        "arrivalLag": 5.44,
+        "apiWaiting": 0,
+        "apiPoolP95Ms": 0,
+        "apiPoolMaxMs": 3.92,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 49.1
+      },
+      {
+        "fromMs": 6999.96,
+        "toMs": 7999.47,
+        "cpuThrottle": 8,
+        "loopMaxMs": 19.71,
+        "gcMaxMs": 9.29,
+        "pending": 39,
+        "arrivalLag": 11.59,
+        "apiWaiting": 33,
+        "apiPoolP95Ms": 55.5,
+        "apiPoolMaxMs": 65.62,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 182.41
+      },
+      {
+        "fromMs": 7999.47,
+        "toMs": 9008.46,
+        "cpuThrottle": 10,
+        "loopMaxMs": 17.94,
+        "gcMaxMs": 11.71,
+        "pending": 76,
+        "arrivalLag": 8.5,
+        "apiWaiting": 61,
+        "apiPoolP95Ms": 124.1,
+        "apiPoolMaxMs": 129.05,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 379.35
+      },
+      {
+        "fromMs": 9008.46,
+        "toMs": 10008.73,
+        "cpuThrottle": 10,
+        "loopMaxMs": 19.68,
+        "gcMaxMs": 6.47,
+        "pending": 109,
+        "arrivalLag": 10.49,
+        "apiWaiting": 96,
+        "apiPoolP95Ms": 181.5,
+        "apiPoolMaxMs": 189.38,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 536.76
+      },
+      {
+        "fromMs": 10008.73,
+        "toMs": 11009.55,
+        "cpuThrottle": 10,
+        "loopMaxMs": 20.53,
+        "gcMaxMs": 11.5,
+        "pending": 153,
+        "arrivalLag": 11.28,
+        "apiWaiting": 146,
+        "apiPoolP95Ms": 267.8,
+        "apiPoolMaxMs": 275.88,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 760.06
+      },
+      {
+        "fromMs": 11009.55,
+        "toMs": 12009.71,
+        "cpuThrottle": 4,
+        "loopMaxMs": 21.89,
+        "gcMaxMs": 12.7,
+        "pending": 174,
+        "arrivalLag": 11.57,
+        "apiWaiting": 90,
+        "apiPoolP95Ms": 290.1,
+        "apiPoolMaxMs": 299.16,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 855.13
+      },
+      {
+        "fromMs": 12009.71,
+        "toMs": 13009.61,
+        "cpuThrottle": 0,
+        "loopMaxMs": 16.04,
+        "gcMaxMs": 5.99,
+        "pending": 96,
+        "arrivalLag": 4,
+        "apiWaiting": 0,
+        "apiPoolP95Ms": 108.6,
+        "apiPoolMaxMs": 111.04,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 495.55
+      },
+      {
+        "fromMs": 13009.61,
+        "toMs": 14009.89,
+        "cpuThrottle": 0,
+        "loopMaxMs": 14.1,
+        "gcMaxMs": 6.63,
+        "pending": 17,
+        "arrivalLag": 4.99,
+        "apiWaiting": 0,
+        "apiPoolP95Ms": 12.6,
+        "apiPoolMaxMs": 23.45,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 80.34
+      }
+    ],
+    "pulse": {
+      "startedEpochMs": 1796141168376.1672,
+      "endedEpochMs": 1796141172868.577,
+      "plannedOffsetMs": 7000,
+      "workerCpuSeconds": [
+        4.000005839999999,
+        4.000005811
+      ]
+    }
+  },
+  "relation-lock": {
+    "exit": 2,
+    "revisions": "d16c303a5f7d97c12c99be05d40140681fb150d6",
+    "sourceSha": "2800106545c3b5e50b56af3f5f86ac7bc13c6bcec75b87be95f3e31eacf7174f",
+    "vehicles": 12000,
+    "clock": {
+      "PEAK_DIAGNOSTIC_START": 1796141191550,
+      "PEAK_DIAGNOSTIC_LOCK": 1796141198553,
+      "PEAK_DIAGNOSTIC_UNLOCK": 1796141200208
+    },
+    "gate": false,
+    "requests": 6000,
+    "expected": 5819,
+    "drops": 181,
+    "dropOffsets": [
+      [
+        8376.2,
+        9069.9
+      ]
+    ],
+    "maxPending": 400,
+    "peakTelemetry": {
+      "peak_observation": 12000
+    },
+    "telemetryP95Ms": 10.3,
+    "maxRouteP95Ms": 1954.9,
+    "maxRouteP99Ms": 2547.7,
+    "maxEventLoopMs": 56.89,
+    "maxGCms": 14.92,
+    "maxSampledApiWaiters": 394,
+    "maxWindowApiPoolWaitMs": 1642.18,
+    "peakThrottles": 0,
+    "peakOutsideCpuMs": 120.0,
+    "outsideTop": [
+      [
+        "codex",
+        40.0
+      ],
+      [
+        "codex-linux-san",
+        30.0
+      ],
+      [
+        "containerd",
+        20.0
+      ],
+      [
+        "dockerd",
+        20.0
+      ],
+      [
+        "curl",
+        10.0
+      ]
+    ],
+    "diagnosticWindows": [
+      {
+        "fromMs": 5000.02,
+        "toMs": 6000.05,
+        "cpuThrottle": 0,
+        "loopMaxMs": 16.6,
+        "gcMaxMs": 6.91,
+        "pending": 8,
+        "arrivalLag": 5.48,
+        "apiWaiting": 0,
+        "apiPoolP95Ms": 0,
+        "apiPoolMaxMs": 6.01,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 40.13
+      },
+      {
+        "fromMs": 6000.05,
+        "toMs": 7000.98,
+        "cpuThrottle": 0,
+        "loopMaxMs": 16.39,
+        "gcMaxMs": 6.97,
+        "pending": 15,
+        "arrivalLag": 5.79,
+        "apiWaiting": 0,
+        "apiPoolP95Ms": 7.6,
+        "apiPoolMaxMs": 22.51,
+        "relationLocks": 1,
+        "maxCompletedHttpMs": 64.96
+      },
+      {
+        "fromMs": 7000.98,
+        "toMs": 8000.94,
+        "cpuThrottle": 0,
+        "loopMaxMs": 14.03,
+        "gcMaxMs": 3.77,
+        "pending": 290,
+        "arrivalLag": 5.94,
+        "apiWaiting": 285,
+        "apiPoolP95Ms": 7.2,
+        "apiPoolMaxMs": 7.16,
+        "relationLocks": 5,
+        "maxCompletedHttpMs": 25.67
+      },
+      {
+        "fromMs": 8000.94,
+        "toMs": 9000.09,
+        "cpuThrottle": 0,
+        "loopMaxMs": 12.09,
+        "gcMaxMs": 7.23,
+        "pending": 400,
+        "arrivalLag": 6.54,
+        "apiWaiting": 394,
+        "apiPoolP95Ms": 1601.1,
+        "apiPoolMaxMs": 1642.18,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 1642.62
+      },
+      {
+        "fromMs": 9000.09,
+        "toMs": 10000.3,
+        "cpuThrottle": 0,
+        "loopMaxMs": 20.02,
+        "gcMaxMs": 9.68,
+        "pending": 400,
+        "arrivalLag": 9.22,
+        "apiWaiting": 260,
+        "apiPoolP95Ms": 752.4,
+        "apiPoolMaxMs": 834.36,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 2698.93
+      },
+      {
+        "fromMs": 10000.3,
+        "toMs": 11000.54,
+        "cpuThrottle": 0,
+        "loopMaxMs": 20.02,
+        "gcMaxMs": 14.92,
+        "pending": 270,
+        "arrivalLag": 11.27,
+        "apiWaiting": 206,
+        "apiPoolP95Ms": 416.8,
+        "apiPoolMaxMs": 421.37,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 1746.12
+      },
+      {
+        "fromMs": 11000.54,
+        "toMs": 12000.24,
+        "cpuThrottle": 0,
+        "loopMaxMs": 16.61,
+        "gcMaxMs": 11.77,
+        "pending": 220,
+        "arrivalLag": 10.57,
+        "apiWaiting": 140,
+        "apiPoolP95Ms": 327.2,
+        "apiPoolMaxMs": 332.93,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 1138.71
+      },
+      {
+        "fromMs": 12000.24,
+        "toMs": 13000.06,
+        "cpuThrottle": 0,
+        "loopMaxMs": 11.84,
+        "gcMaxMs": 9.46,
+        "pending": 146,
+        "arrivalLag": 9.24,
+        "apiWaiting": 58,
+        "apiPoolP95Ms": 207,
+        "apiPoolMaxMs": 214.74,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 783.7
+      },
+      {
+        "fromMs": 13000.06,
+        "toMs": 14000.06,
+        "cpuThrottle": 0,
+        "loopMaxMs": 11.15,
+        "gcMaxMs": 6,
+        "pending": 64,
+        "arrivalLag": 4.36,
+        "apiWaiting": 0,
+        "apiPoolP95Ms": 86.5,
+        "apiPoolMaxMs": 93.88,
+        "relationLocks": 0,
+        "maxCompletedHttpMs": 386.56
+      }
+    ]
+  }
+}

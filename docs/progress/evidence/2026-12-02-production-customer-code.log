@@ -1,0 +1,11 @@
+Vercel dpl_Hy5FFHExmqKqZCFwjksm5Gbdzec2 · Flexexa 1a9cdfd · 105 of 105 matched build files · both production aliases.
+The 105-file protected preview dpl_DdobWgZjQUajiKyx1Ae3odnrdjcK displayed customer sign-in and returned unauthenticated 401/no-store. Production had no customer activation variables.
+ℹ pass 86
+ℹ fail 0
+ℹ skipped 0
+ℹ pass 65
+ℹ fail 0
+ℹ skipped 0
+Production smoke passed: both domains, headers, protected routes, current admin logout and origin rejection, disabled customer and MFA routes, closed offers.
+{"gate":"customer-default-off-production","result":"passed","redirects":3,"supportPage":true,"exactCustomerOperations":11,"authConnectSrc":"self"}
+Rollback deployment dpl_AFxSq2cyqbDRJGRaBzTj6c8sQ8cT on db522f7 was tested in production.
