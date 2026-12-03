@@ -4,6 +4,25 @@ import { capacityTimings } from './capacity-timings.mjs';
 
 const source = 'opaque:capacity-operator-cdr';
 const startsAt = Date.UTC(2026, 9, 24, 11);
+const originalWh = 5_000;
+const positiveMinor = 350;
+const negativeMinor = -25;
+const correctedWh = 50;
+const correctedMinor = -3;
+
+export function expectedEnduranceOperatorCdr(intervals, fleetCompanies) {
+  const evenIntervals = Math.ceil(intervals / 2);
+  const firstWh = intervals * originalWh + intervals * (intervals - 1) / 2;
+  const firstCost = evenIntervals * positiveMinor + (intervals - evenIntervals) * negativeMinor;
+  const currentWh = firstWh + intervals * correctedWh;
+  const currentCost = firstCost + intervals * correctedMinor;
+  return {
+    originals: intervals, corrections: intervals, replays: intervals, rejected: 3 * intervals,
+    documents: intervals, revisions: 2 * intervals, accounts: Math.min(intervals, fleetCompanies),
+    currentWh, currentCostExcludingVatMinor: currentCost,
+    historyWh: firstWh + currentWh, historyCostExcludingVatMinor: firstCost + currentCost,
+  };
+}
 
 export async function measureEnduranceOperatorCdr({
   db, importChargingEvidence, accountIds, foreignAccountId, durationSeconds, intervalSeconds, signal, started,
@@ -36,11 +55,11 @@ export async function measureEnduranceOperatorCdr({
       accountId, source, channel: 'public', externalReference: `capacity-operator-${interval}`,
       sourceRevisionReference: 'original', verificationReference: 'synthetic-reviewed-operator-fixture',
       expectedRevision: 0, startsAt, endsAt: startsAt + 3_600_000, currency: 'SEK',
-      energyWh: 5_000 + interval, publicCostExcludingVatMinor: interval % 2 === 0 ? 350 : -25,
+      energyWh: originalWh + interval, publicCostExcludingVatMinor: interval % 2 === 0 ? positiveMinor : negativeMinor,
     };
     const correction = {
       ...first, sourceRevisionReference: 'correction', expectedRevision: 1,
-      energyWh: first.energyWh + 50, publicCostExcludingVatMinor: first.publicCostExcludingVatMinor - 3,
+      energyWh: first.energyWh + correctedWh, publicCostExcludingVatMinor: first.publicCostExcludingVatMinor + correctedMinor,
     };
     let stage = 'original';
     try {

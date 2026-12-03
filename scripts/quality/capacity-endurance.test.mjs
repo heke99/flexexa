@@ -67,7 +67,9 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
           attemptsBeforeRecovery: 1, attemptsAfterRecovery: 2, replacementLease: true,
           workerAfterRecovery: 'idle', seriesRows: 2, workerRole, recoveryMs: 1, separateWorkerConnectionsMax: 1 } },
       reportWorkload: { ...completed, accepted: 1_440, expectedDenials: 2, observedDenials: 2, allReportsCompleted: true },
-      operatorCdrWorkload: { ...completed, reconciled: true, allImportsCompleted: true },
+      operatorCdrWorkload: { ...completed, originals: 1_440, corrections: 1_440, replays: 1_440, rejected: 4_320,
+        documents: 1_440, revisions: 2_880, accounts: 1, currentWh: 8_308_080, currentCostExcludingVatMinor: 229_680,
+        historyWh: 16_544_160, historyCostExcludingVatMinor: 463_680, reconciled: true, allImportsCompleted: true },
       billingWorkload: { ...completed, accepted: 2_880, processed: 2_880, denied: 2, failureStates: 1_440, paidStates: 1_440,
         replays: 1_440, inbox: { total: 2_880, processed: 2_880, invalid: 0 }, reconciled: true, allBillingCompleted: true },
     },
@@ -110,9 +112,24 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
     distributed.vehicleAccess.fleetTenants = 12;
     Object.assign(distributed.endurance.planWorkload, { matchedCompanies: 12, superseded: 1_428 });
     distributed.endurance.planWorkload.leaseTakeover.seriesRows = 1;
+    distributed.endurance.operatorCdrWorkload.accounts = 12;
     const distributedResult = await check(distributed, {}, 'distributed');
     assert.equal(distributedResult.exit, 0);
     assert.equal(distributedResult.result.reportedFleetTenants, 12);
+    const cdrFailures = [];
+    for (const [label, report, scenario, change] of [
+      ['operator CDR short by one Wh', correct, 'concentrated', { currentWh: 8_308_079 }],
+      ['operator CDR wrong historical cost', correct, 'concentrated', { historyCostExcludingVatMinor: 463_681 }],
+      ['operator CDR missing company', distributed, 'distributed', { accounts: 11 }],
+      ['operator CDR missing conflict rejection', correct, 'concentrated', { rejected: 4_319 }],
+    ]) {
+      const sample = structuredClone(report);
+      Object.assign(sample.endurance.operatorCdrWorkload, change);
+      const { exit, result } = await check(sample, {}, scenario);
+      t.diagnostic(JSON.stringify({ label, exit, accepted: result.accepted, failures: result.failures }));
+      cdrFailures.push({ exit, failures: result.failures });
+    }
+    assert.deepEqual(cdrFailures, Array.from({ length: 4 }, () => ({ exit: 2, failures: ['OPERATOR_CDR'] })));
     const storageFailures = [];
     for (const [label, change] of [
       ['missing free-space measurement', ({ storage }) => { delete storage.minimumObservedMiB; }],
