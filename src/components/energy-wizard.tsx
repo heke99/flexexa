@@ -2,7 +2,7 @@
 
 import {useEffect,useRef,useState} from "react";
 import {assessmentVersion,emptyProfile,options,validateProfile,type EnergyProfile,assessProfile} from "@/domains/energy-wizard/assessment";
-import {partnerCode,type PartnerCode} from "@/domains/partner-offers/catalog";
+import {partnerCode,type PartnerCode} from "@/domains/partner-offers/code";
 
 type Assessment=ReturnType<typeof assessProfile>;
 const draftKey="flexexa.energy-wizard.draft.v1";
