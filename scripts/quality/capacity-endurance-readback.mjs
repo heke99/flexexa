@@ -8,6 +8,7 @@ import { expectedEndurancePlanCoverage, verifiesEndurancePlanRecovery } from './
 import { verifiesEnduranceStorage } from './capacity-endurance.mjs';
 import { expectedEnduranceOperatorCdr } from './capacity-endurance-operator-cdr.mjs';
 import { expectedEnduranceReportExports } from './capacity-endurance-reports.mjs';
+import { expectedEnduranceBillingIngress } from './capacity-endurance-billing.mjs';
 
 const [directory, revision, scenario, implementationSha256] = process.argv.slice(2);
 if (process.argv.length !== 6 || !/^[a-f0-9]{40}$/.test(revision)
@@ -228,7 +229,10 @@ if (statusText === null) {
     && billing.accepted === 2 * billing.completed && billing.processed === billing.accepted
     && billing.failureStates === billing.completed && billing.paidStates === billing.completed && billing.replays === billing.completed
     && billing.inbox?.total === billing.accepted && billing.inbox.processed === billing.processed
-    && billing.inbox.invalid === 0, 'BILLING_JOBS');
+    && billing.inbox.invalid === 0
+    && Object.entries(expectedEnduranceBillingIngress).every(([key, value]) => billing.ingress?.[key] === value)
+    && isCount(billing.providerRetrievals) && billing.providerRetrievals >= billing.processed
+    && Number.isFinite(billing.p95Ms) && billing.p95Ms >= 0, 'BILLING_JOBS');
 
   console.log(JSON.stringify({ complete: status.status === 'finished', accepted: failures.length === 0,
     failures, expectedHttp, expectedTelemetry, chargingRevision: result?.revision ?? null,

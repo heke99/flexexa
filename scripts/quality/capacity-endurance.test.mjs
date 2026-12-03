@@ -73,6 +73,9 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
         documents: 1_440, revisions: 2_880, accounts: 1, currentWh: 8_308_080, currentCostExcludingVatMinor: 229_680,
         historyWh: 16_544_160, historyCostExcludingVatMinor: 463_680, reconciled: true, allImportsCompleted: true },
       billingWorkload: { ...completed, accepted: 2_880, processed: 2_880, denied: 2, failureStates: 1_440, paidStates: 1_440,
+        ingress: { role: 'charging_ingress', login: 'capacity_billing_ingress', rls: true, can_insert: true,
+          can_read: false, can_change_subscription: false },
+        providerRetrievals: 10_080, p95Ms: 180,
         replays: 1_440, inbox: { total: 2_880, processed: 2_880, invalid: 0 }, reconciled: true, allBillingCompleted: true },
     },
     readSamples: [{ scheduledSeconds: 86_400, plannedRequests: 8_760_000, requests: 8_760_000, admitted: 8_760_000,
@@ -118,6 +121,20 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
     const distributedResult = await check(distributed, {}, 'distributed');
     assert.equal(distributedResult.exit, 0);
     assert.equal(distributedResult.result.reportedFleetTenants, 12);
+    const billingFailures = [];
+    for (const [label, change] of [
+      ['billing ingress can read inbox', billing => { billing.ingress.can_read = true; }],
+      ['billing ingress can change subscriptions', billing => { billing.ingress.can_change_subscription = true; }],
+      ['billing provider readback missing', billing => { billing.providerRetrievals = 0; }],
+      ['billing latency measurement missing', billing => { billing.p95Ms = null; }],
+    ]) {
+      const sample = structuredClone(correct);
+      change(sample.endurance.billingWorkload);
+      const { exit, result } = await check(sample);
+      t.diagnostic(JSON.stringify({ label, exit, accepted: result.accepted, failures: result.failures }));
+      billingFailures.push({ exit, failures: result.failures });
+    }
+    assert.deepEqual(billingFailures, Array.from({ length: 4 }, () => ({ exit: 2, failures: ['BILLING_JOBS'] })));
     const reportFailures = [];
     for (const [label, change] of [
       ['report exports missing page', { detailPages: 2879 }],
