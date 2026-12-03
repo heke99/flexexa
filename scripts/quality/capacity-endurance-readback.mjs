@@ -5,6 +5,7 @@ import { mixedReadRouteContract, plannedMixedReadAttempts } from './capacity-mix
 import { profile } from './capacity-profile.mjs';
 import { expectedEnduranceShadowWh } from './capacity-telemetry.mjs';
 import { expectedEndurancePlanCoverage, verifiesEndurancePlanRecovery } from './capacity-endurance-plans.mjs';
+import { verifiesEnduranceStorage } from './capacity-endurance.mjs';
 
 const [directory, revision, scenario, implementationSha256] = process.argv.slice(2);
 if (process.argv.length !== 6 || !/^[a-f0-9]{40}$/.test(revision)
@@ -131,6 +132,8 @@ if (statusText === null) {
   const expectedHttp = httpSchedule.planned;
   const telemetrySchedule = capacityTelemetrySchedule(segments, reconnect);
   const expectedTelemetry = telemetrySchedule.planned;
+  // The native refresh precheck reconciles its initial, retained late, and current observation separately.
+  const expectedHistoryRows = expectedTelemetry + 3;
   const expectedShadowWh = expectedEnduranceShadowWh(telemetrySchedule, profile.vehicleCapacityMinimum);
   const telemetryBySource = {};
   for (const { phase, planned } of telemetrySchedule.windows) {
@@ -192,10 +195,8 @@ if (statusText === null) {
     && reconciled.expectedEnergyWh === expectedShadowWh &&
     reconciled.history?.available === true && reconciled.history.exactReplayDeduplicated === true &&
     reconciled.history.lateObservationRetained === true && reconciled.history.conflictingReplayExcluded === true, 'TELEMETRY_READBACK');
-  // The native refresh precheck reconciles its initial, retained late, and current observation separately.
-  requireCheck(reconciled?.history?.observations === expectedTelemetry + 3, 'TELEMETRY_HISTORY_TOTAL');
-  requireCheck(load?.storagePlan?.fitsStorageBudget === true && load.storage?.stopReason === null &&
-    !load.readbackError, 'STORAGE_AND_READBACK');
+  requireCheck(reconciled?.history?.observations === expectedHistoryRows, 'TELEMETRY_HISTORY_TOTAL');
+  requireCheck(verifiesEnduranceStorage(load, expectedHistoryRows), 'STORAGE_AND_READBACK');
   const plan = load?.planWorkload;
   const planComplete = plan?.cadenceSeconds === cadence && plan.plannedIntervals === expectedIntervals
     && plan.submitted === expectedIntervals && plan.completed === expectedIntervals

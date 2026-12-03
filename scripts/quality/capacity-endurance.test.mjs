@@ -50,7 +50,10 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
     revision, implementationSha256, fixtureVehicles: 12_000, vehicleAccess: { fleetTenants: 1 }, readThresholdsPassed: true,
     endurance: {
       scheduleCompleted: true, reconnect: { additionalEvents: 12_000 },
-      storagePlan: { fitsStorageBudget: true }, storage: { stopReason: null },
+      startingFreeMiB: 24_000,
+      storagePlan: { availableMiB: 24_100, projectedRows: 20_106_003, projectedRelationMiB: 7_805,
+        nonTelemetryMiB: 4_096, guardReserveMiB: 512, minimumRequiredMiB: 12_413, shortfallMiB: 0, fitsStorageBudget: true },
+      storage: { minimumFreeMiB: 512, minimumObservedMiB: 15_000, largestDropMiB: 80, stopThresholdMiB: 592, stopReason: null },
       planWorkload: { cadenceSeconds: 60, plannedIntervals: 1_440, submitted: 1_440, completed: 1_440,
         missedIntervals: 0, failedStage: null, scheduledComplete: true, allIntervalsCompleted: true,
         matchedCompanies: 1, superseded: 1_439, reconciledVehiclePlans: 34_560, reconciledEnergyWh: 197_856_000,
@@ -110,6 +113,20 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
     const distributedResult = await check(distributed, {}, 'distributed');
     assert.equal(distributedResult.exit, 0);
     assert.equal(distributedResult.result.reportedFleetTenants, 12);
+    const storageFailures = [];
+    for (const [label, change] of [
+      ['missing free-space measurement', ({ storage }) => { delete storage.minimumObservedMiB; }],
+      ['free space below hard reserve', ({ storage }) => { storage.minimumObservedMiB = 511; }],
+      ['preflight says fit despite shortfall', ({ storagePlan }) => { storagePlan.availableMiB = 10_000; }],
+      ['threshold does not include largest observed drop', ({ storage }) => { storage.stopThresholdMiB = 512; }],
+    ]) {
+      const report = structuredClone(correct);
+      change(report.endurance);
+      const { exit, result } = await check(report);
+      t.diagnostic(JSON.stringify({ label, exit, accepted: result.accepted, failures: result.failures }));
+      storageFailures.push({ exit, failures: result.failures });
+    }
+    assert.deepEqual(storageFailures, Array.from({ length: 4 }, () => ({ exit: 2, failures: ['STORAGE_AND_READBACK'] })));
     const missingLeaseTakeover = structuredClone(correct);
     delete missingLeaseTakeover.endurance.planWorkload.leaseTakeover;
     const repeatedAfterLostAck = structuredClone(correct);
