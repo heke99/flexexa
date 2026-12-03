@@ -686,7 +686,12 @@ async function scenario(cluster, name) {
         && (!telemetryLoad || telemetryLoad.scheduled === profile.load.peak.telemetryEventsPerSecond * peakSeconds);
     }
     if (telemetry && !values['skip-reconnect'] && hasPhase('reconnect') && peakEvidence?.scheduleCompleted !== false) {
-      telemetrySamples.push(await telemetry.measure('reconnect', profile.load.reconnect.durationSeconds));
+      probe?.start();
+      try {
+        telemetrySamples.push(await telemetry.measure('reconnect', profile.load.reconnect.durationSeconds));
+      } finally {
+        profiles.reconnect = probe?.stop();
+      }
     }
     let reconciliation;
     if (endurance) {
