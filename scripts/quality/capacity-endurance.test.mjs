@@ -66,7 +66,9 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
           beforeExpiryOutcome: 'idle', leaseExpiry: 'synthetic_timestamp_for_one_fixture',
           attemptsBeforeRecovery: 1, attemptsAfterRecovery: 2, replacementLease: true,
           workerAfterRecovery: 'idle', seriesRows: 2, workerRole, recoveryMs: 1, separateWorkerConnectionsMax: 1 } },
-      reportWorkload: { ...completed, accepted: 1_440, expectedDenials: 2, observedDenials: 2, allReportsCompleted: true },
+      reportWorkload: { ...completed, accepted: 1_440, expectedDenials: 2, observedDenials: 2, allReportsCompleted: true,
+        detailPages: 2_880, reconciledRows: 156_960, reconciledEnergyWh: 524_980_800,
+        reconciledCostExcludingVatMinor: 27_082_080, p95Ms: 200, latencyMethod: 'bounded_hdr_3_significant_figures' },
       operatorCdrWorkload: { ...completed, originals: 1_440, corrections: 1_440, replays: 1_440, rejected: 4_320,
         documents: 1_440, revisions: 2_880, accounts: 1, currentWh: 8_308_080, currentCostExcludingVatMinor: 229_680,
         historyWh: 16_544_160, historyCostExcludingVatMinor: 463_680, reconciled: true, allImportsCompleted: true },
@@ -116,6 +118,20 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
     const distributedResult = await check(distributed, {}, 'distributed');
     assert.equal(distributedResult.exit, 0);
     assert.equal(distributedResult.result.reportedFleetTenants, 12);
+    const reportFailures = [];
+    for (const [label, change] of [
+      ['report exports missing page', { detailPages: 2879 }],
+      ['report exports understated rows', { reconciledRows: 156959 }],
+      ['report exports wrong Wh and öre', { reconciledEnergyWh: 524_980_799, reconciledCostExcludingVatMinor: 27_082_081 }],
+      ['report exports omit latency evidence', { p95Ms: null }],
+    ]) {
+      const sample = structuredClone(correct);
+      Object.assign(sample.endurance.reportWorkload, change);
+      const { exit, result } = await check(sample);
+      t.diagnostic(JSON.stringify({ label, exit, accepted: result.accepted, failures: result.failures }));
+      reportFailures.push({ exit, failures: result.failures });
+    }
+    assert.deepEqual(reportFailures, Array.from({ length: 4 }, () => ({ exit: 2, failures: ['REPORTS'] })));
     const cdrFailures = [];
     for (const [label, report, scenario, change] of [
       ['operator CDR short by one Wh', correct, 'concentrated', { currentWh: 8_308_079 }],

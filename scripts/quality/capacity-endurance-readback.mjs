@@ -7,6 +7,7 @@ import { expectedEnduranceShadowWh } from './capacity-telemetry.mjs';
 import { expectedEndurancePlanCoverage, verifiesEndurancePlanRecovery } from './capacity-endurance-plans.mjs';
 import { verifiesEnduranceStorage } from './capacity-endurance.mjs';
 import { expectedEnduranceOperatorCdr } from './capacity-endurance-operator-cdr.mjs';
+import { expectedEnduranceReportExports } from './capacity-endurance-reports.mjs';
 
 const [directory, revision, scenario, implementationSha256] = process.argv.slice(2);
 if (process.argv.length !== 6 || !/^[a-f0-9]{40}$/.test(revision)
@@ -209,9 +210,13 @@ if (statusText === null) {
       .every(([key, value]) => plan[key] === value), 'PLAN_COVERAGE');
     requireCheck(verifiesEndurancePlanRecovery(plan, expectedFleetTenants), 'PLAN_RECOVERY');
   }
-  requireCheck(completedWorkload(load?.reportWorkload, 'allReportsCompleted')
-    && load.reportWorkload.accepted === load.reportWorkload.completed
-    && load.reportWorkload.expectedDenials === 2 && load.reportWorkload.observedDenials === 2, 'REPORTS');
+  const reports = load?.reportWorkload;
+  requireCheck(completedWorkload(reports, 'allReportsCompleted') && reports.accepted === reports.completed
+    && reports.expectedDenials === 2 && reports.observedDenials === 2
+    && Number.isFinite(reports.p95Ms) && reports.p95Ms >= 0
+    && reports.latencyMethod === 'bounded_hdr_3_significant_figures'
+    && Object.entries(expectedEnduranceReportExports(expectedIntervals)).every(([key, value]) => reports[key] === value),
+  'REPORTS');
   const operatorCdr = load?.operatorCdrWorkload;
   const operatorCdrComplete = completedWorkload(operatorCdr, 'allImportsCompleted') && operatorCdr.reconciled === true;
   requireCheck(operatorCdrComplete && (!fleetMatches || result.scenario !== scenario

@@ -4,6 +4,14 @@ import { capacityTimings } from './capacity-timings.mjs';
 
 const csvHeader = 'period,valuta,bevis_id,revision,start_utc,slut_utc,energi_wh,kostnad_exkl_moms_ore';
 
+export function expectedEnduranceReportExports(intervals) {
+  // The first company exports two pages of 48 vehicle entries, 60 extra entries and one credit.
+  return {
+    detailPages: 2 * intervals, reconciledRows: 109 * intervals,
+    reconciledEnergyWh: 364_570 * intervals, reconciledCostExcludingVatMinor: 18_807 * intervals,
+  };
+}
+
 export async function measureEnduranceReports({
   request, actors, makeRoamingCsvPart, durationSeconds, intervalSeconds, signal, started,
 }) {
