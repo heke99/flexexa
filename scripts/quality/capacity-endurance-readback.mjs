@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { capacityLoadSchedule, capacityTelemetrySchedule, enduranceReconnect, enduranceSegments } from './capacity-load-schedule.mjs';
@@ -10,10 +11,11 @@ import { expectedEnduranceOperatorCdr } from './capacity-endurance-operator-cdr.
 import { expectedEnduranceReportExports } from './capacity-endurance-reports.mjs';
 import { expectedEnduranceBillingIngress } from './capacity-endurance-billing.mjs';
 
-const [directory, revision, scenario, implementationSha256] = process.argv.slice(2);
-if (process.argv.length !== 6 || !/^[a-f0-9]{40}$/.test(revision)
+const [directory, revision, scenario, implementationSha256, digestFlag] = process.argv.slice(2);
+const digestRequired = digestFlag === '--require-report-sha256';
+if (process.argv.length > 7 || (digestFlag !== undefined && !digestRequired) || !/^[a-f0-9]{40}$/.test(revision)
   || !['concentrated', 'distributed'].includes(scenario) || !/^[a-f0-9]{64}$/.test(implementationSha256)) {
-  throw Error('Usage: node scripts/quality/capacity-endurance-readback.mjs <run-directory> <charging-revision> <concentrated|distributed> <implementation-sha256>');
+  throw Error('Usage: node scripts/quality/capacity-endurance-readback.mjs <run-directory> <charging-revision> <concentrated|distributed> <implementation-sha256> [--require-report-sha256]');
 }
 
 const isCount = value => Number.isSafeInteger(value) && value >= 0;
@@ -126,6 +128,7 @@ if (statusText === null) {
 } else {
   const status = JSON.parse(statusText);
   const nativeText = await read('native.jsonl') ?? '';
+  const reportSha256 = createHash('sha256').update(nativeText).digest('hex');
   const rows = nativeText.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
   const result = rows.find(row => row.scope === 'local_loopback_native_postgres' && row.phase === 'endurance');
   const segments = enduranceSegments(duration);
@@ -155,8 +158,10 @@ if (statusText === null) {
   }
 
   requireCheck(status.status === 'finished' && status.dockerExit === 0 && status.guardStopReason === null, 'SUPERVISOR');
+  // Previously started supervisors recorded only the byte count.
+  const digestMatches = (!digestRequired && status.reportSha256 === undefined) || status.reportSha256 === reportSha256;
   requireCheck(Number.isInteger(status.elapsedSeconds) && status.elapsedSeconds >= duration
-    && status.reportBytes === Buffer.byteLength(nativeText) && status.reportBytes > 0, 'FINAL_REPORT_INTEGRITY');
+    && status.reportBytes === Buffer.byteLength(nativeText) && status.reportBytes > 0 && digestMatches, 'FINAL_REPORT_INTEGRITY');
   requireCheck(rows.length === 1 && result?.scenario === scenario && result.revision === revision &&
     result.fixtureVehicles === profile.vehicleCapacityMinimum, 'CANDIDATE_SCOPE');
   requireCheck(fleetMatches, 'FLEET_TENANTS');
@@ -235,7 +240,7 @@ if (statusText === null) {
     && Number.isFinite(billing.p95Ms) && billing.p95Ms >= 0, 'BILLING_JOBS');
 
   console.log(JSON.stringify({ complete: status.status === 'finished', accepted: failures.length === 0,
-    failures, expectedHttp, expectedTelemetry, chargingRevision: result?.revision ?? null,
+    failures, expectedHttp, expectedTelemetry, reportSha256, chargingRevision: result?.revision ?? null,
     expectedScenario: scenario, reportedScenario: result?.scenario ?? null,
     expectedFleetTenants, reportedFleetTenants: result?.vehicleAccess?.fleetTenants ?? null,
     expectedImplementationSha256: implementationSha256, reportedImplementationSha256: result?.implementationSha256 ?? null,

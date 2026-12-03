@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { setImmediate as yieldLoop, setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
@@ -95,14 +95,14 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
           conflictingReplayExcluded: true } },
     },
   };
-  async function check(report, change = {}, expectedScenario = 'concentrated') {
+  async function check(report, change = {}, expectedScenario = 'concentrated', flags = []) {
     const text = JSON.stringify(report) + '\n';
     await writeFile(join(directory, 'native.jsonl'), text);
     await writeFile(join(directory, 'final.json'), JSON.stringify({
       status: 'finished', dockerExit: 0, guardStopReason: null, elapsedSeconds: 86_410,
       reportBytes: Buffer.byteLength(text), ...change,
     }));
-    const child = spawnSync(process.execPath, [program, directory, revision, expectedScenario, implementationSha256], { encoding: 'utf8' });
+    const child = spawnSync(process.execPath, [program, directory, revision, expectedScenario, implementationSha256, ...flags], { encoding: 'utf8' });
     assert.equal(child.stderr, '');
     return { exit: child.status, result: JSON.parse(child.stdout) };
   }
@@ -112,6 +112,20 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
     assert.equal(passed.result.accepted, true);
     assert.deepEqual(passed.result.reportedTelemetryBySource, sources);
     assert.equal(passed.result.reportedImplementationSha256, implementationSha256);
+    const changedReport = structuredClone(correct);
+    changedReport.endurance.reportWorkload.p95Ms = 201;
+    const expectedDigest = createHash('sha256').update(JSON.stringify(correct) + '\n').digest('hex');
+    const swapped = await check(changedReport, { reportSha256: expectedDigest });
+    t.diagnostic(JSON.stringify({ label: 'same-size replacement report', exit: swapped.exit, accepted: swapped.result.accepted }));
+    assert.equal(swapped.exit, 2);
+    assert.deepEqual(swapped.result.failures, ['FINAL_REPORT_INTEGRITY']);
+    const requireDigest = ['--require-report-sha256'];
+    const missingDigest = await check(correct, {}, 'concentrated', requireDigest);
+    assert.equal(missingDigest.exit, 2);
+    assert.deepEqual(missingDigest.result.failures, ['FINAL_REPORT_INTEGRITY']);
+    const withDigest = await check(correct, { reportSha256: expectedDigest }, 'concentrated', requireDigest);
+    assert.equal(withDigest.exit, 0);
+    assert.equal(withDigest.result.reportSha256, expectedDigest);
     const distributed = structuredClone(correct);
     distributed.scenario = 'distributed';
     distributed.vehicleAccess.fleetTenants = 12;
