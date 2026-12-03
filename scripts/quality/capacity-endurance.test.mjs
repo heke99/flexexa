@@ -69,7 +69,7 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
         allObservationsCommitted: true, committedBySource: sources,
         admissionByScheduledMinute: telemetryWindows.map(({ minute, phase, planned }) => ({ minute, phase, ...admission(planned) })),
         admissionByPhase: { normal: admission(19_734_000), peak: admission(360_000), reconnect: admission(12_000) } }],
-      reconciliation: { incorrectRows: 0, storedEnergyWh: 123, expectedEnergyWh: 123,
+      reconciliation: { shadowRows: 12_000, incorrectRows: 0, storedEnergyWh: 724_356_042_000, expectedEnergyWh: 724_356_042_000,
         history: { available: true, observations: 20_106_003, exactReplayDeduplicated: true, lateObservationRetained: true,
           conflictingReplayExcluded: true } },
     },
@@ -95,6 +95,19 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
     const distributedResult = await check(distributed, {}, 'distributed');
     assert.equal(distributedResult.exit, 0);
     assert.equal(distributedResult.result.reportedFleetTenants, 12);
+    const wrongWh = structuredClone(correct);
+    wrongWh.telemetry.reconciliation.storedEnergyWh -= 1;
+    wrongWh.telemetry.reconciliation.expectedEnergyWh -= 1;
+    const missingShadow = structuredClone(correct);
+    missingShadow.telemetry.reconciliation.shadowRows -= 1;
+    const wrongTelemetry = [];
+    for (const [label, report] of [['matching but wrong Wh', wrongWh], ['one missing shadow', missingShadow]]) {
+      const { exit, result } = await check(report);
+      t.diagnostic(JSON.stringify({ label, exit, accepted: result.accepted, failures: result.failures }));
+      wrongTelemetry.push({ exit, failures: result.failures });
+    }
+    assert.deepEqual(wrongTelemetry, [{ exit: 2, failures: ['TELEMETRY_READBACK'] },
+      { exit: 2, failures: ['TELEMETRY_READBACK'] }]);
     const accountedHttpDrop = structuredClone(correct);
     const http = accountedHttpDrop.readSamples[0];
     const peak = http.admissionByScheduledMinute.find(row => row.phase === 'peak');

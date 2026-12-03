@@ -7,6 +7,19 @@ import { capacityTimings } from './capacity-timings.mjs';
 
 const capabilities = ['read_soc', 'start_charge', 'stop_charge', 'set_power_limit'];
 const meteredCapabilities = [...capabilities, 'read_energy'];
+const firstLoadVersion = 1_000;
+const fixtureEnergyWh = (vehicleNumber, version) => vehicleNumber * 10 + version * 3;
+
+export function expectedEnduranceShadowWh(schedule, vehicles) {
+  const lastReconnect = schedule.windows.findLastIndex(window => window.phase === 'reconnect');
+  const trailing = schedule.windows.slice(lastReconnect + 1).reduce((sum, window) => sum + window.planned, 0);
+  if (trailing < vehicles) return null;
+  // The coprime fixture stride visits each vehicle once in a full rotation.
+  // After reconnects end, the final rotation determines every shadow.
+  const lastVersion = firstLoadVersion + schedule.planned - 1;
+  const firstVersion = lastVersion - vehicles + 1;
+  return (fixtureEnergyWh(1, firstVersion) + fixtureEnergyWh(vehicles, lastVersion)) * vehicles / 2;
+}
 
 function reading(asset, version, reportedAt = Date.parse('2026-11-22T00:00:00Z') + version * 1_000) {
   return {
@@ -15,7 +28,7 @@ function reading(asset, version, reportedAt = Date.parse('2026-11-22T00:00:00Z')
     batteryKwh: 60, efficiency: 0.9, minKw: 0, maxKw: 11,
     capabilities: asset.meterEpoch ? meteredCapabilities : capabilities,
     soc: 20 + (asset.number + version) % 60, plugged: true, powerKw: 3.6,
-    energyWh: asset.number * 10 + version * 3,
+    energyWh: fixtureEnergyWh(asset.number, version),
     reportedAt, stateVersion: version,
     ...(asset.meterEpoch ? { meterEpoch: asset.meterEpoch } : {}),
   };
@@ -27,7 +40,7 @@ export function telemetryFixture({ EnergyService, storeEnergyShadow, simulatedEn
   const latest = new Map();
   const historyExpected = new Map();
   let refreshCalls = 0;
-  let nextVersion = 1_000;
+  let nextVersion = firstLoadVersion;
   let historyAvailable = false;
   const simulation = {
     mode: 'simulation',

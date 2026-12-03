@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { capacityLoadSchedule, capacityTelemetrySchedule, enduranceReconnect, enduranceSegments } from './capacity-load-schedule.mjs';
 import { mixedReadRouteContract, plannedMixedReadAttempts } from './capacity-mixed-routes.mjs';
 import { profile } from './capacity-profile.mjs';
+import { expectedEnduranceShadowWh } from './capacity-telemetry.mjs';
 
 const [directory, revision, scenario, implementationSha256] = process.argv.slice(2);
 if (process.argv.length !== 6 || !/^[a-f0-9]{40}$/.test(revision)
@@ -129,6 +130,7 @@ if (statusText === null) {
   const expectedHttp = httpSchedule.planned;
   const telemetrySchedule = capacityTelemetrySchedule(segments, reconnect);
   const expectedTelemetry = telemetrySchedule.planned;
+  const expectedShadowWh = expectedEnduranceShadowWh(telemetrySchedule, profile.vehicleCapacityMinimum);
   const telemetryBySource = {};
   for (const { phase, planned } of telemetrySchedule.windows) {
     const source = phase + '_observation';
@@ -182,8 +184,9 @@ if (statusText === null) {
   requireCheck(telemetry?.committedBySource && Object.keys(telemetry.committedBySource).length === Object.keys(telemetryBySource).length
     && Object.entries(telemetryBySource).every(([source, count]) => telemetry.committedBySource[source] === count),
   'TELEMETRY_BY_SOURCE');
-  requireCheck(reconciled?.incorrectRows === 0 && isCount(reconciled.storedEnergyWh)
-    && reconciled.storedEnergyWh === reconciled.expectedEnergyWh &&
+  requireCheck(reconciled?.incorrectRows === 0 && reconciled.shadowRows === profile.vehicleCapacityMinimum
+    && isCount(expectedShadowWh) && reconciled.storedEnergyWh === expectedShadowWh
+    && reconciled.expectedEnergyWh === expectedShadowWh &&
     reconciled.history?.available === true && reconciled.history.exactReplayDeduplicated === true &&
     reconciled.history.lateObservationRetained === true && reconciled.history.conflictingReplayExcluded === true, 'TELEMETRY_READBACK');
   // The native refresh precheck reconciles its initial, retained late, and current observation separately.
@@ -215,6 +218,7 @@ if (statusText === null) {
     expectedImplementationSha256: implementationSha256, reportedImplementationSha256: result?.implementationSha256 ?? null,
     reportedHttp: http?.requests ?? null, reportedTelemetry: telemetry?.committed ?? null,
     reportedTelemetryBySource: telemetry?.committedBySource ?? null,
+    expectedShadowWh, reportedShadowWh: reconciled?.storedEnergyWh ?? null,
     reportedHistoryRows: reconciled?.history?.observations ?? null,
     droppedHttp: http ? http.requests - http.admitted : null,
     minFreeMiB: load?.storage?.minimumObservedMiB ?? null }));
