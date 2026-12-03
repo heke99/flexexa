@@ -46,6 +46,34 @@ function completedWorkload(workload, completionFlag) {
     && workload.missed === 0 && workload.unreached === 0;
 }
 
+function verifiesHttpAdmission(sample, schedule) {
+  const windows = sample?.admissionByScheduledMinute;
+  const reportedDrops = sample?.droppedByScheduledMinute;
+  if (!Array.isArray(windows) || windows.length !== schedule.windows.length
+    || !reportedDrops || typeof reportedDrops !== 'object' || Array.isArray(reportedDrops)) return false;
+  const expectedWindows = new Map(schedule.windows.map(({ minute, phase, planned }) => [`${minute}:${phase}`, planned]));
+  const byPhase = new Map();
+  const dropsByMinute = new Map();
+  for (const row of windows) {
+    const key = `${row?.minute}:${row?.phase}`;
+    const planned = expectedWindows.get(key);
+    if (planned === undefined || row.planned !== planned || row.scheduled !== planned || row.unreached !== 0
+      || !isCount(row.admitted) || !isCount(row.dropped) || row.admitted + row.dropped !== planned
+      || row.finished !== row.admitted) return false;
+    expectedWindows.delete(key);
+    const totals = byPhase.get(row.phase) ?? { admitted: 0, dropped: 0 };
+    totals.admitted += row.admitted;
+    totals.dropped += row.dropped;
+    byPhase.set(row.phase, totals);
+    if (row.dropped) dropsByMinute.set(row.minute, (dropsByMinute.get(row.minute) ?? 0) + row.dropped);
+  }
+  return [...byPhase].every(([phase, totals]) => {
+    const reported = sample.admissionByPhase?.[phase];
+    return reported?.admitted === totals.admitted && reported.dropped === totals.dropped;
+  }) && Object.keys(reportedDrops).length === dropsByMinute.size
+    && [...dropsByMinute].every(([minute, dropped]) => reportedDrops[minute] === dropped);
+}
+
 function verifiesTelemetryAdmission(samples, schedule, bySource) {
   if (!Array.isArray(samples) || samples.length !== 1) return false;
   const [sample] = samples;
@@ -112,6 +140,7 @@ if (statusText === null) {
     telemetry?.scheduledSeconds === duration && load.reconnect?.additionalEvents === reconnect.additionalEvents, 'SCHEDULE');
   requireCheck(result?.readSamples?.length === 1 && http?.plannedRequests === expectedHttp && http.requests === expectedHttp
     && isCount(http.admitted) && http.admitted <= expectedHttp && http.finished === http.admitted, 'HTTP_TOTAL');
+  requireCheck(verifiesHttpAdmission(http, httpSchedule), 'HTTP_ADMISSION');
   requireCheck(result?.readThresholdsPassed === true && validRoutes(http?.routeSamples, expectedHttp, http?.admitted)
     && Object.keys(http?.routeSamplesByPhase ?? {}).length === 2
     && Object.keys(http?.admissionByPhase ?? {}).length === 2

@@ -21,7 +21,7 @@ import { prepareCapacityPlanWorkerRehearsals } from './capacity-plan-worker-rehe
 
 const unpack = token => JSON.parse(Buffer.from(token.split('.')[1], 'base64url'));
 
-test('full endurance readback verifies report completeness and actual telemetry independently of aggregate receipts', async () => {
+test('full endurance readback verifies HTTP and telemetry admission independently of aggregate receipts', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'capacity-readback-'));
   const program = fileURLToPath(new URL('./capacity-endurance-readback.mjs', import.meta.url));
   const revision = 'a'.repeat(40);
@@ -36,6 +36,7 @@ test('full endurance readback verifies report completeness and actual telemetry 
   });
   const admission = count => ({ planned: count, scheduled: count, admitted: count, finished: count, dropped: 0, unreached: 0 });
   const telemetrySegments = enduranceSegments(86_400);
+  const httpWindows = capacityLoadSchedule(telemetrySegments, 'apiRequestsPerSecond').windows;
   const telemetryWindows = capacityTelemetrySchedule(telemetrySegments, enduranceReconnect(telemetrySegments)).windows;
   const completed = { cadenceSeconds: 60, planned: 1_440, attempted: 1_440, completed: 1_440, missed: 0,
     unreached: 0, failedStage: null };
@@ -55,6 +56,8 @@ test('full endurance readback verifies report completeness and actual telemetry 
     },
     readSamples: [{ scheduledSeconds: 86_400, plannedRequests: 8_760_000, requests: 8_760_000, admitted: 8_760_000,
       finished: 8_760_000, admissionByPhase: { normal: admission(8_580_000), peak: admission(180_000) },
+      admissionByScheduledMinute: httpWindows.map(({ minute, phase, planned }) => ({ minute, phase, ...admission(planned) })),
+      droppedByScheduledMinute: {},
       routeSamples: routes(8_760_000), routeSamplesByPhase: { normal: routes(8_580_000), peak: routes(180_000) } }],
     telemetry: {
       samples: [{ scheduledSeconds: 86_400, planned: 20_106_000, scheduled: 20_106_000,
@@ -88,6 +91,46 @@ test('full endurance readback verifies report completeness and actual telemetry 
     const distributedResult = await check(distributed, {}, 'distributed');
     assert.equal(distributedResult.exit, 0);
     assert.equal(distributedResult.result.reportedFleetTenants, 12);
+    const accountedHttpDrop = structuredClone(correct);
+    const http = accountedHttpDrop.readSamples[0];
+    const peak = http.admissionByScheduledMinute.find(row => row.phase === 'peak');
+    for (const receipt of [peak, http.admissionByPhase.peak]) {
+      receipt.dropped += 1;
+      receipt.admitted -= 1;
+      receipt.finished -= 1;
+    }
+    http.admitted -= 1;
+    http.finished -= 1;
+    http.droppedByScheduledMinute[peak.minute] = 1;
+    for (const route of [http.routeSamples[0], http.routeSamplesByPhase.peak[0]]) {
+      route.dropped += 1;
+      route.statuses['200'] -= 1;
+      route.expectedOutcomes -= 1;
+      route.unexpectedOutcomes += 1;
+    }
+    const accountedResult = await check(accountedHttpDrop);
+    assert.equal(accountedResult.exit, 0);
+    assert.equal(accountedResult.result.droppedHttp, 1);
+    const conflictingHttpMinute = structuredClone(correct);
+    const droppedHttpMinute = conflictingHttpMinute.readSamples[0].admissionByScheduledMinute.find(row => row.phase === 'peak');
+    droppedHttpMinute.dropped = 37;
+    droppedHttpMinute.admitted -= 37;
+    droppedHttpMinute.finished -= 37;
+    const repeatedHttpMinute = structuredClone(correct);
+    repeatedHttpMinute.readSamples[0].admissionByScheduledMinute[0] = repeatedHttpMinute.readSamples[0].admissionByScheduledMinute[1];
+    const missingHttpMinutes = structuredClone(correct);
+    delete missingHttpMinutes.readSamples[0].admissionByScheduledMinute;
+    const forgedHttpDropMap = structuredClone(accountedHttpDrop);
+    forgedHttpDropMap.readSamples[0].droppedByScheduledMinute = {};
+    for (const [label, report] of [
+      ['37 drops concealed by totals', conflictingHttpMinute], ['duplicate HTTP minute', repeatedHttpMinute],
+      ['missing HTTP minutes', missingHttpMinutes], ['missing drop in HTTP map', forgedHttpDropMap],
+    ]) {
+      const { exit, result } = await check(report);
+      t.diagnostic(JSON.stringify({ label, exit, accepted: result.accepted, failures: result.failures }));
+      assert.equal(exit, 2);
+      assert.deepEqual(result.failures, ['HTTP_ADMISSION']);
+    }
     const copied = await check(correct, {}, 'distributed');
     assert.equal(copied.exit, 2);
     assert.deepEqual(copied.result.failures, ['CANDIDATE_SCOPE', 'FLEET_TENANTS']);
