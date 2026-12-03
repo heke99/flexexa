@@ -4,13 +4,17 @@ import { capacityLoadSchedule, capacityTelemetrySchedule, enduranceReconnect, en
 import { mixedReadRouteContract } from './capacity-mixed-routes.mjs';
 import { profile } from './capacity-profile.mjs';
 
-const [directory, revision] = process.argv.slice(2);
-if (process.argv.length !== 4 || !/^[a-f0-9]{40}$/.test(revision)) {
-  throw Error('Usage: node scripts/quality/capacity-endurance-readback.mjs <run-directory> <charging-revision>');
+const [directory, revision, scenario, implementationSha256] = process.argv.slice(2);
+if (process.argv.length !== 6 || !/^[a-f0-9]{40}$/.test(revision)
+  || !['concentrated', 'distributed'].includes(scenario) || !/^[a-f0-9]{64}$/.test(implementationSha256)) {
+  throw Error('Usage: node scripts/quality/capacity-endurance-readback.mjs <run-directory> <charging-revision> <concentrated|distributed> <implementation-sha256>');
 }
 
 const isCount = value => Number.isSafeInteger(value) && value >= 0;
 const routeContract = mixedReadRouteContract();
+const duration = profile.load.enduranceSeconds;
+const cadence = profile.load.enduranceWorkloadCadenceSeconds;
+const expectedIntervals = Math.ceil(duration / cadence);
 
 function validRoutes(rows, planned, admitted) {
   if (!Array.isArray(rows) || rows.length !== routeContract.length) return false;
@@ -36,15 +40,9 @@ function validRoutes(rows, planned, admitted) {
     && rows.reduce((sum, row) => sum + row.attempts - row.dropped, 0) === admitted;
 }
 
-function expectedIntervals(workload, duration) {
-  const cadence = workload?.cadenceSeconds;
-  return Number.isInteger(cadence) && cadence >= 3 && cadence <= duration ? Math.ceil(duration / cadence) : 0;
-}
-
-function completedWorkload(workload, duration, completionFlag) {
-  const expected = expectedIntervals(workload, duration);
-  return expected > 0 && workload[completionFlag] === true && workload.failedStage === null
-    && workload.planned === expected && workload.attempted === expected && workload.completed === expected
+function completedWorkload(workload, completionFlag) {
+  return workload?.cadenceSeconds === cadence && workload[completionFlag] === true && workload.failedStage === null
+    && workload.planned === expectedIntervals && workload.attempted === expectedIntervals && workload.completed === expectedIntervals
     && workload.missed === 0 && workload.unreached === 0;
 }
 
@@ -66,7 +64,6 @@ if (statusText === null) {
   const nativeText = await read('native.jsonl') ?? '';
   const rows = nativeText.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
   const result = rows.find(row => row.scope === 'local_loopback_native_postgres' && row.phase === 'endurance');
-  const duration = profile.load.enduranceSeconds;
   const segments = enduranceSegments(duration);
   const reconnect = enduranceReconnect(segments);
   const httpSchedule = capacityLoadSchedule(segments, 'apiRequestsPerSecond');
@@ -90,8 +87,10 @@ if (statusText === null) {
   requireCheck(status.status === 'finished' && status.dockerExit === 0 && status.guardStopReason === null, 'SUPERVISOR');
   requireCheck(Number.isInteger(status.elapsedSeconds) && status.elapsedSeconds >= duration
     && status.reportBytes === Buffer.byteLength(nativeText) && status.reportBytes > 0, 'FINAL_REPORT_INTEGRITY');
-  requireCheck(rows.length === 1 && ['concentrated', 'distributed'].includes(result?.scenario) && result.revision === revision &&
+  requireCheck(rows.length === 1 && result?.scenario === scenario && result.revision === revision &&
     result.fixtureVehicles === profile.vehicleCapacityMinimum, 'CANDIDATE_SCOPE');
+  requireCheck(result?.vehicleAccess?.fleetTenants === profile.scenarios[scenario].fleetTenants, 'FLEET_TENANTS');
+  requireCheck(result?.implementationSha256 === implementationSha256, 'IMPLEMENTATION_FINGERPRINT');
   requireCheck(load?.scheduleCompleted === true && http?.scheduledSeconds === duration &&
     telemetry?.scheduledSeconds === duration && load.reconnect?.additionalEvents === reconnect.additionalEvents, 'SCHEDULE');
   requireCheck(result?.readSamples?.length === 1 && http?.plannedRequests === expectedHttp && http.requests === expectedHttp
@@ -122,17 +121,17 @@ if (statusText === null) {
   requireCheck(load?.storagePlan?.fitsStorageBudget === true && load.storage?.stopReason === null &&
     !load.readbackError, 'STORAGE_AND_READBACK');
   const plan = load?.planWorkload;
-  const planned = expectedIntervals(plan, duration);
-  requireCheck(planned > 0 && plan.plannedIntervals === planned && plan.submitted === planned && plan.completed === planned
+  requireCheck(plan?.cadenceSeconds === cadence && plan.plannedIntervals === expectedIntervals
+    && plan.submitted === expectedIntervals && plan.completed === expectedIntervals
     && plan.missedIntervals === 0 && plan.failedStage === null && plan.scheduledComplete === true
     && plan.allIntervalsCompleted === true, 'PLAN_JOBS');
-  requireCheck(completedWorkload(load?.reportWorkload, duration, 'allReportsCompleted')
+  requireCheck(completedWorkload(load?.reportWorkload, 'allReportsCompleted')
     && load.reportWorkload.accepted === load.reportWorkload.completed
     && load.reportWorkload.expectedDenials === 2 && load.reportWorkload.observedDenials === 2, 'REPORTS');
-  requireCheck(completedWorkload(load?.operatorCdrWorkload, duration, 'allImportsCompleted')
+  requireCheck(completedWorkload(load?.operatorCdrWorkload, 'allImportsCompleted')
     && load.operatorCdrWorkload.reconciled === true, 'OPERATOR_CDR');
   const billing = load?.billingWorkload;
-  requireCheck(completedWorkload(billing, duration, 'allBillingCompleted') && billing.reconciled === true
+  requireCheck(completedWorkload(billing, 'allBillingCompleted') && billing.reconciled === true
     && billing.denied === 2 && isCount(billing.accepted) && isCount(billing.processed)
     && billing.accepted === 2 * billing.completed && billing.processed === billing.accepted
     && billing.failureStates === billing.completed && billing.paidStates === billing.completed && billing.replays === billing.completed
@@ -141,6 +140,9 @@ if (statusText === null) {
 
   console.log(JSON.stringify({ complete: status.status === 'finished', accepted: failures.length === 0,
     failures, expectedHttp, expectedTelemetry, chargingRevision: result?.revision ?? null,
+    expectedScenario: scenario, reportedScenario: result?.scenario ?? null,
+    expectedFleetTenants: profile.scenarios[scenario].fleetTenants, reportedFleetTenants: result?.vehicleAccess?.fleetTenants ?? null,
+    expectedImplementationSha256: implementationSha256, reportedImplementationSha256: result?.implementationSha256 ?? null,
     reportedHttp: http?.requests ?? null, reportedTelemetry: telemetry?.committed ?? null,
     reportedTelemetryBySource: telemetry?.committedBySource ?? null,
     reportedHistoryRows: reconciled?.history?.observations ?? null,

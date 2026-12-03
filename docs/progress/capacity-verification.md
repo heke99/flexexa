@@ -549,17 +549,17 @@ Fyra körningar på PostgreSQL 18.6 och laddrevision `bd44a12` jämförde `wal_c
 
 ### Slutavstämning av det lokala dygnsprovet
 
-Verktyget `scripts/quality/capacity-endurance-readback.mjs` läser både körledarens slutstatus och den råa rapporten. Det kontrollerar 8 760 000 planerade HTTP-försök, 20 106 000 telemetriobservationer, trösklar per fas, databasens avstämning och samtliga fyra jobblaster. Det lämnar provet öppet när slutstatusen saknas. Kod 0 anger godkänd lokal körning, kod 2 visar underkänd slutavstämning och kod 3 anger att slutstatus saknas.
+Verktyget `scripts/quality/capacity-endurance-readback.mjs` läser både körledarens slutstatus och den råa rapporten. Kör avstämningen separat för `concentrated` och `distributed` med laddrevisionen och implementationens SHA-256 från den låsta kandidatens förkontroll. Verifieraren kontrollerar 12 000 bilar och profilens antal flottföretag, ett i den koncentrerade profilen och tolv i den fördelade. Den jämför 8 760 000 planerade HTTP-försök, 20 106 000 telemetriobservationer, trösklar per fas och databasens avstämning. Samtliga fyra jobbflöden ska redovisa 1 440 slutförda omgångar med 60 sekunders intervall. Kod 0 anger godkänd lokal körning, kod 2 visar underkänd slutavstämning och kod 3 anger att slutstatus saknas.
 
 ```sh
-node scripts/quality/capacity-endurance-readback.mjs "$run_directory" "$charging_revision"
+node scripts/quality/capacity-endurance-readback.mjs "$run_directory" "$charging_revision" "$scenario" "$implementation_sha256"
 ```
 
 När körledaren stoppar ett pågående Linux-prov ska den spara stopporsaken och använda `SIGUSR2` efter fasmarkören `CAPACITY_PHASE_START`. Med Docker `--init` och Node som direkt barn, till exempel via `exec node …`, går signalen till lastköraren. `docker kill --signal=USR2 "$container_id"` stoppar schemaläggningen och låter pågående arbete och PostgreSQL-avstämningen avslutas. Rapporten anger `INTERRUPTED` och exitkod 2 för det avbrutna provet. `SIGTERM` och `SIGINT` startar även det inbäddade PostgreSQL-paketets databasstopp och kan ge en tom rapport. En nödgräns före fasmarkören stoppar klustret direkt, eftersom lastfasen ännu inte har startat.
 
 Behåll de yttre minnesreserverna och den befintliga tidsgränsen på 300 sekunder från första stoppsignal. Om samma disponibla container fortfarande kör efter tidsgränsen skickar körledaren `SIGKILL`. Spara båda signalhändelserna, rårapporten och slutstatus på den kvarhållna värdvolymen. Rapporten beskriver en avbruten körning även om all antagen last gick att stämma av.
 
-En syntetisk godkänd rapport passerade verifieraren. En saknad telemetriobservation och ett fel i körledarens slutstatus avvisades separat. Körverktygets beslut gäller det koncentrerade lokala dygnsprovet.
+Syntetiska rapporter för båda profilerna passerade verifieraren. En saknad telemetriobservation, ett fel i körledarens slutstatus och avvikelser i scenario, flottföretag, implementationens SHA-256 och jobbkadens avvisades separat.
 
 Den 2 december stoppade minnesvakten dygnsprovet efter 75 917 sekunder. Ledigt minne i värdmiljön sjönk till 1 336 MiB mot gränsen 1 536 MiB. Containern gav exitkod 1 och rårapporten var tom. Provet behöver köras om. Ett separat avbrottsprov via `SIGUSR2` stämde av 247 nya telemetriobservationer och 250 historikrader inklusive tre förinlästa rader. Det skrev en rapport på 8 110 byte och gav väntad exitkod 2. Docker med `--init` vidarebefordrade signalen och 27 lokala testfall passerade. Nästa dygnsprov behöver minst 9 562 MiB på en diskbaserad testvolym.
 

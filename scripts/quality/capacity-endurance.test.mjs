@@ -25,6 +25,7 @@ test('full endurance readback verifies report completeness and actual telemetry 
   const directory = await mkdtemp(join(tmpdir(), 'capacity-readback-'));
   const program = fileURLToPath(new URL('./capacity-endurance-readback.mjs', import.meta.url));
   const revision = 'a'.repeat(40);
+  const implementationSha256 = 'b'.repeat(64);
   const routeContract = mixedReadRouteContract();
   const routes = total => routeContract.map(({ key, route, expectedStatus, expectedError }, index) => {
     const attempts = index === 0 ? total - routeContract.length + 1 : 1;
@@ -34,21 +35,21 @@ test('full endurance readback verifies report completeness and actual telemetry 
       ...(expectedError ? { errorCodes: { [expectedError]: attempts } } : { p95Ms: 1, p99Ms: 2 }) };
   });
   const admission = count => ({ planned: count, scheduled: count, admitted: count, finished: count, dropped: 0, unreached: 0 });
-  const completed = { cadenceSeconds: 43_200, planned: 2, attempted: 2, completed: 2, missed: 0,
+  const completed = { cadenceSeconds: 60, planned: 1_440, attempted: 1_440, completed: 1_440, missed: 0,
     unreached: 0, failedStage: null };
   const sources = { normal_observation: 19_734_000, peak_observation: 360_000, reconnect_observation: 12_000 };
   const correct = {
     scope: 'local_loopback_native_postgres', phase: 'endurance', scenario: 'concentrated',
-    revision, fixtureVehicles: 12_000, readThresholdsPassed: true,
+    revision, implementationSha256, fixtureVehicles: 12_000, vehicleAccess: { fleetTenants: 1 }, readThresholdsPassed: true,
     endurance: {
       scheduleCompleted: true, reconnect: { additionalEvents: 12_000 },
       storagePlan: { fitsStorageBudget: true }, storage: { stopReason: null },
-      planWorkload: { cadenceSeconds: 43_200, plannedIntervals: 2, submitted: 2, completed: 2,
+      planWorkload: { cadenceSeconds: 60, plannedIntervals: 1_440, submitted: 1_440, completed: 1_440,
         missedIntervals: 0, failedStage: null, scheduledComplete: true, allIntervalsCompleted: true },
-      reportWorkload: { ...completed, accepted: 2, expectedDenials: 2, observedDenials: 2, allReportsCompleted: true },
+      reportWorkload: { ...completed, accepted: 1_440, expectedDenials: 2, observedDenials: 2, allReportsCompleted: true },
       operatorCdrWorkload: { ...completed, reconciled: true, allImportsCompleted: true },
-      billingWorkload: { ...completed, accepted: 4, processed: 4, denied: 2, failureStates: 2, paidStates: 2,
-        replays: 2, inbox: { total: 4, processed: 4, invalid: 0 }, reconciled: true, allBillingCompleted: true },
+      billingWorkload: { ...completed, accepted: 2_880, processed: 2_880, denied: 2, failureStates: 1_440, paidStates: 1_440,
+        replays: 1_440, inbox: { total: 2_880, processed: 2_880, invalid: 0 }, reconciled: true, allBillingCompleted: true },
     },
     readSamples: [{ scheduledSeconds: 86_400, plannedRequests: 8_760_000, requests: 8_760_000, admitted: 8_760_000,
       finished: 8_760_000, admissionByPhase: { normal: admission(8_580_000), peak: admission(180_000) },
@@ -61,14 +62,14 @@ test('full endurance readback verifies report completeness and actual telemetry 
           conflictingReplayExcluded: true } },
     },
   };
-  async function check(report, change = {}) {
+  async function check(report, change = {}, expectedScenario = 'concentrated') {
     const text = JSON.stringify(report) + '\n';
     await writeFile(join(directory, 'native.jsonl'), text);
     await writeFile(join(directory, 'final.json'), JSON.stringify({
       status: 'finished', dockerExit: 0, guardStopReason: null, elapsedSeconds: 86_410,
       reportBytes: Buffer.byteLength(text), ...change,
     }));
-    const child = spawnSync(process.execPath, [program, directory, revision], { encoding: 'utf8' });
+    const child = spawnSync(process.execPath, [program, directory, revision, expectedScenario, implementationSha256], { encoding: 'utf8' });
     assert.equal(child.stderr, '');
     return { exit: child.status, result: JSON.parse(child.stdout) };
   }
@@ -77,7 +78,17 @@ test('full endurance readback verifies report completeness and actual telemetry 
     assert.equal(passed.exit, 0);
     assert.equal(passed.result.accepted, true);
     assert.deepEqual(passed.result.reportedTelemetryBySource, sources);
-    assert.equal((await check({ ...correct, scenario: 'distributed' })).exit, 0);
+    assert.equal(passed.result.reportedImplementationSha256, implementationSha256);
+    const distributed = { ...correct, scenario: 'distributed', vehicleAccess: { fleetTenants: 12 } };
+    const distributedResult = await check(distributed, {}, 'distributed');
+    assert.equal(distributedResult.exit, 0);
+    assert.equal(distributedResult.result.reportedFleetTenants, 12);
+    const copied = await check(correct, {}, 'distributed');
+    assert.equal(copied.exit, 2);
+    assert.deepEqual(copied.result.failures, ['CANDIDATE_SCOPE', 'FLEET_TENANTS']);
+    const relabeled = await check({ ...correct, scenario: 'distributed' }, {}, 'distributed');
+    assert.equal(relabeled.exit, 2);
+    assert.deepEqual(relabeled.result.failures, ['FLEET_TENANTS']);
     const wrongSource = structuredClone(correct);
     wrongSource.telemetry.samples[0].committedBySource.normal_observation += 1;
     wrongSource.telemetry.samples[0].committedBySource.reconnect_observation -= 1;
@@ -94,11 +105,33 @@ test('full endurance readback verifies report completeness and actual telemetry 
     missingPlanCounts.endurance.planWorkload = { allIntervalsCompleted: true };
     const inconsistentBilling = structuredClone(correct);
     inconsistentBilling.endurance.billingWorkload.inbox.processed -= 1;
+    const twoCompleted = { cadenceSeconds: 43_200, planned: 2, attempted: 2, completed: 2 };
+    const twoPlans = structuredClone(correct);
+    Object.assign(twoPlans.endurance.planWorkload, { cadenceSeconds: 43_200, plannedIntervals: 2, submitted: 2, completed: 2 });
+    const twoReports = structuredClone(correct);
+    Object.assign(twoReports.endurance.reportWorkload, twoCompleted, { accepted: 2 });
+    const twoImports = structuredClone(correct);
+    Object.assign(twoImports.endurance.operatorCdrWorkload, twoCompleted);
+    const twoBillingJobs = structuredClone(correct);
+    Object.assign(twoBillingJobs.endurance.billingWorkload, twoCompleted, { accepted: 4, processed: 4,
+      failureStates: 2, paidStates: 2, replays: 2, inbox: { total: 4, processed: 4, invalid: 0 } });
+    const wrongPlanCadence = structuredClone(correct);
+    wrongPlanCadence.endurance.planWorkload.cadenceSeconds = 61;
+    const missingFleetTenants = structuredClone(correct);
+    delete missingFleetTenants.vehicleAccess;
+    const missingFingerprint = structuredClone(correct);
+    delete missingFingerprint.implementationSha256;
     for (const [report, status, failure] of [
       [wrongSource, {}, 'TELEMETRY_BY_SOURCE'], [wrongHistory, {}, 'TELEMETRY_HISTORY_TOTAL'],
       [missingWh, {}, 'TELEMETRY_READBACK'], [missingRoute, {}, 'HTTP_THRESHOLDS'],
       [missingPhase, {}, 'HTTP_THRESHOLDS'], [missingPlanCounts, {}, 'PLAN_JOBS'],
       [inconsistentBilling, {}, 'BILLING_JOBS'],
+      [twoPlans, {}, 'PLAN_JOBS'], [twoReports, {}, 'REPORTS'], [twoImports, {}, 'OPERATOR_CDR'],
+      [twoBillingJobs, {}, 'BILLING_JOBS'], [wrongPlanCadence, {}, 'PLAN_JOBS'],
+      [{ ...correct, fixtureVehicles: 11_999 }, {}, 'CANDIDATE_SCOPE'],
+      [{ ...correct, revision: 'd'.repeat(40) }, {}, 'CANDIDATE_SCOPE'],
+      [missingFleetTenants, {}, 'FLEET_TENANTS'], [missingFingerprint, {}, 'IMPLEMENTATION_FINGERPRINT'],
+      [{ ...correct, implementationSha256: 'c'.repeat(64) }, {}, 'IMPLEMENTATION_FINGERPRINT'],
       [correct, { reportBytes: 1 }, 'FINAL_REPORT_INTEGRITY'],
       [correct, { elapsedSeconds: 86_399 }, 'FINAL_REPORT_INTEGRITY'],
     ]) {
@@ -107,6 +140,15 @@ test('full endurance readback verifies report completeness and actual telemetry 
       assert.equal(result.accepted, false);
       assert.deepEqual(result.failures, [failure]);
     }
+    for (const args of [[], ['quick', implementationSha256], ['concentrated', 'unverified']]) {
+      const child = spawnSync(process.execPath, [program, directory, revision, ...args], { encoding: 'utf8' });
+      assert.equal(child.status, 1);
+      assert.match(child.stderr, /Usage:/);
+    }
+    await rm(join(directory, 'final.json'));
+    const pending = spawnSync(process.execPath, [program, directory, revision, 'concentrated', implementationSha256], { encoding: 'utf8' });
+    assert.equal(pending.status, 3);
+    assert.deepEqual(JSON.parse(pending.stdout), { complete: false, accepted: false, reason: 'FINAL_STATUS_UNAVAILABLE' });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
