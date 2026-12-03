@@ -375,6 +375,28 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
       assert.equal(child.status, 1);
       assert.match(child.stderr, /Usage:/);
     }
+    const invalidArtifact = () => spawnSync(process.execPath,
+      [program, directory, revision, 'concentrated', implementationSha256, ...requireDigest], { encoding: 'utf8' });
+    for (const status of ['{"status":', 'null']) {
+      await writeFile(join(directory, 'final.json'), status);
+      const badStatus = invalidArtifact();
+      assert.equal(badStatus.status, 2);
+      assert.equal(badStatus.stderr, '');
+      assert.deepEqual(JSON.parse(badStatus.stdout), { complete: false, accepted: false, reason: 'FINAL_STATUS_INVALID' });
+    }
+    await writeFile(join(directory, 'final.json'), JSON.stringify({ status: 'finished' }));
+    for (const report of ['{"phase":"endurance', 'null', Buffer.from([0xff])]) {
+      await writeFile(join(directory, 'native.jsonl'), report);
+      const badReport = invalidArtifact();
+      assert.equal(badReport.status, 2);
+      assert.equal(badReport.stderr, '');
+      assert.deepEqual(JSON.parse(badReport.stdout), { complete: true, accepted: false, reason: 'NATIVE_REPORT_INVALID' });
+    }
+    await rm(join(directory, 'native.jsonl'));
+    const missingReport = invalidArtifact();
+    assert.equal(missingReport.status, 2);
+    assert.equal(missingReport.stderr, '');
+    assert.deepEqual(JSON.parse(missingReport.stdout), { complete: true, accepted: false, reason: 'NATIVE_REPORT_UNAVAILABLE' });
     await rm(join(directory, 'final.json'));
     const pending = spawnSync(process.execPath, [program, directory, revision, 'concentrated', implementationSha256], { encoding: 'utf8' });
     assert.equal(pending.status, 3);

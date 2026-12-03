@@ -23,6 +23,16 @@ const routeContract = mixedReadRouteContract();
 const duration = profile.load.enduranceSeconds;
 const cadence = profile.load.enduranceWorkloadCadenceSeconds;
 const expectedIntervals = Math.ceil(duration / cadence);
+const utf8 = new TextDecoder('utf-8', { fatal: true });
+
+function parseArtifact(bytes, parse) {
+  try {
+    return parse(utf8.decode(bytes));
+  } catch (error) {
+    if (!(error instanceof SyntaxError || error instanceof TypeError)) throw error;
+    return undefined;
+  }
+}
 
 function validRoutes(rows, planned, admitted) {
   if (!Array.isArray(rows) || rows.length !== routeContract.length) return false;
@@ -114,22 +124,32 @@ function verifiesTelemetryAdmission(samples, schedule, bySource) {
 
 async function read(name) {
   try {
-    return await readFile(join(directory, name), 'utf8');
+    return await readFile(join(directory, name));
   } catch (error) {
     if (error.code === 'ENOENT') return null;
     throw error;
   }
 }
 
-const statusText = await read('final.json');
-if (statusText === null) {
-  console.log(JSON.stringify({ complete: false, accepted: false, reason: 'FINAL_STATUS_UNAVAILABLE' }));
-  process.exitCode = 3;
-} else {
-  const status = JSON.parse(statusText);
-  const nativeText = await read('native.jsonl') ?? '';
-  const reportSha256 = createHash('sha256').update(nativeText).digest('hex');
-  const rows = nativeText.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+function rejectArtifact(reason, complete = false, exit = 2) {
+  console.log(JSON.stringify({ complete, accepted: false, reason }));
+  process.exitCode = exit;
+}
+
+async function verify() {
+  const statusBytes = await read('final.json');
+  if (statusBytes === null) return rejectArtifact('FINAL_STATUS_UNAVAILABLE', false, 3);
+  const status = parseArtifact(statusBytes, JSON.parse);
+  if (!status || typeof status !== 'object' || Array.isArray(status)) return rejectArtifact('FINAL_STATUS_INVALID');
+  const nativeBytes = await read('native.jsonl');
+  if (nativeBytes === null || nativeBytes.length === 0) {
+    return rejectArtifact('NATIVE_REPORT_UNAVAILABLE', status.status === 'finished');
+  }
+  const rows = parseArtifact(nativeBytes, text => text.trim().split('\n').filter(Boolean).map(line => JSON.parse(line)));
+  if (!rows || rows.length === 0 || !rows.every(row => row && typeof row === 'object' && !Array.isArray(row))) {
+    return rejectArtifact('NATIVE_REPORT_INVALID', status.status === 'finished');
+  }
+  const reportSha256 = createHash('sha256').update(nativeBytes).digest('hex');
   const result = rows.find(row => row.scope === 'local_loopback_native_postgres' && row.phase === 'endurance');
   const segments = enduranceSegments(duration);
   const reconnect = enduranceReconnect(segments);
@@ -161,7 +181,7 @@ if (statusText === null) {
   // Previously started supervisors recorded only the byte count.
   const digestMatches = (!digestRequired && status.reportSha256 === undefined) || status.reportSha256 === reportSha256;
   requireCheck(Number.isInteger(status.elapsedSeconds) && status.elapsedSeconds >= duration
-    && status.reportBytes === Buffer.byteLength(nativeText) && status.reportBytes > 0 && digestMatches, 'FINAL_REPORT_INTEGRITY');
+    && status.reportBytes === nativeBytes.length && digestMatches, 'FINAL_REPORT_INTEGRITY');
   requireCheck(rows.length === 1 && result?.scenario === scenario && result.revision === revision &&
     result.fixtureVehicles === profile.vehicleCapacityMinimum, 'CANDIDATE_SCOPE');
   requireCheck(fleetMatches, 'FLEET_TENANTS');
@@ -252,3 +272,5 @@ if (statusText === null) {
     minFreeMiB: load?.storage?.minimumObservedMiB ?? null }));
   if (failures.length > 0) process.exitCode = 2;
 }
+
+await verify();
