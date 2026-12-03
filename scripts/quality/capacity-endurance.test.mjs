@@ -9,7 +9,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { enduranceStorageGuard, projectEnduranceStorage } from './capacity-endurance.mjs';
 import { capacityIdentity } from './capacity-identity.mjs';
-import { httpSamplesMeetThresholds, measureMixedReads, mixedReadRouteContract } from './capacity-mixed-routes.mjs';
+import { httpSamplesMeetThresholds, measureMixedReads, mixedReadRouteContract, plannedMixedReadAttempts } from './capacity-mixed-routes.mjs';
 import { capacityTimings } from './capacity-timings.mjs';
 import { capacityAdmission } from './capacity-admission.mjs';
 import { capacityLoadSchedule, capacityTelemetrySchedule, enduranceReconnect, enduranceSegments } from './capacity-load-schedule.mjs';
@@ -27,8 +27,8 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
   const revision = 'a'.repeat(40);
   const implementationSha256 = 'b'.repeat(64);
   const routeContract = mixedReadRouteContract();
-  const routes = total => routeContract.map(({ key, route, expectedStatus, expectedError }, index) => {
-    const attempts = index === 0 ? total - routeContract.length + 1 : 1;
+  const routes = counts => routeContract.map(({ key, route, expectedStatus, expectedError }) => {
+    const attempts = counts[key];
     return { key, route, expectedStatus, expectedError, attempts, dropped: 0,
       statuses: { [expectedStatus]: attempts }, expectedOutcomes: attempts, unexpectedOutcomes: 0,
       wrongPayload: 0, unauthorizedSuccess: 0,
@@ -36,7 +36,10 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
   });
   const admission = count => ({ planned: count, scheduled: count, admitted: count, finished: count, dropped: 0, unreached: 0 });
   const telemetrySegments = enduranceSegments(86_400);
-  const httpWindows = capacityLoadSchedule(telemetrySegments, 'apiRequestsPerSecond').windows;
+  const httpSchedule = capacityLoadSchedule(telemetrySegments, 'apiRequestsPerSecond');
+  const attempts = plannedMixedReadAttempts(httpSchedule);
+  assert.equal(attempts.total.deep_vehicle_page, 1_208_276);
+  assert.equal(attempts.byPhase.peak.deep_vehicle_page, 24_828);
   const telemetryWindows = capacityTelemetrySchedule(telemetrySegments, enduranceReconnect(telemetrySegments)).windows;
   const completed = { cadenceSeconds: 60, planned: 1_440, attempted: 1_440, completed: 1_440, missed: 0,
     unreached: 0, failedStage: null };
@@ -56,9 +59,10 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
     },
     readSamples: [{ scheduledSeconds: 86_400, plannedRequests: 8_760_000, requests: 8_760_000, admitted: 8_760_000,
       finished: 8_760_000, admissionByPhase: { normal: admission(8_580_000), peak: admission(180_000) },
-      admissionByScheduledMinute: httpWindows.map(({ minute, phase, planned }) => ({ minute, phase, ...admission(planned) })),
+      admissionByScheduledMinute: httpSchedule.windows.map(({ minute, phase, planned }) => ({ minute, phase, ...admission(planned) })),
       droppedByScheduledMinute: {},
-      routeSamples: routes(8_760_000), routeSamplesByPhase: { normal: routes(8_580_000), peak: routes(180_000) } }],
+      routeSamples: routes(attempts.total),
+      routeSamplesByPhase: { normal: routes(attempts.byPhase.normal), peak: routes(attempts.byPhase.peak) } }],
     telemetry: {
       samples: [{ scheduledSeconds: 86_400, planned: 20_106_000, scheduled: 20_106_000,
         admitted: 20_106_000, finished: 20_106_000, committed: 20_106_000, dropped: 0, failures: {},
@@ -111,6 +115,34 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
     const accountedResult = await check(accountedHttpDrop);
     assert.equal(accountedResult.exit, 0);
     assert.equal(accountedResult.result.droppedHttp, 1);
+    const shiftedRoute = structuredClone(correct);
+    const shiftedHttp = shiftedRoute.readSamples[0];
+    for (const [first, deep] of [shiftedHttp.routeSamples, shiftedHttp.routeSamplesByPhase.peak]) {
+      for (const [route, delta] of [[first, 1_000], [deep, -1_000]]) {
+        route.attempts += delta;
+        route.expectedOutcomes += delta;
+        route.statuses['200'] += delta;
+      }
+    }
+    const wrongDropRoute = structuredClone(accountedHttpDrop);
+    const [first, deep] = wrongDropRoute.readSamples[0].routeSamples;
+    for (const [route, delta] of [[first, -1], [deep, 1]]) {
+      route.dropped += delta;
+      route.unexpectedOutcomes += delta;
+      route.expectedOutcomes -= delta;
+      route.statuses['200'] -= delta;
+    }
+    const invalidRoutes = [
+      ['1,000 deep page requests replaced', shiftedRoute, 'HTTP_ROUTE_SCHEDULE'],
+      ['drop reported on a different route in the total', wrongDropRoute, 'HTTP_ROUTE_RECONCILIATION'],
+    ];
+    const routeResults = [];
+    for (const [label, report] of invalidRoutes) {
+      const { exit, result } = await check(report);
+      t.diagnostic(JSON.stringify({ label, exit, accepted: result.accepted, failures: result.failures }));
+      routeResults.push({ exit, failures: result.failures });
+    }
+    assert.deepEqual(routeResults, invalidRoutes.map(([, , failure]) => ({ exit: 2, failures: [failure] })));
     const conflictingHttpMinute = structuredClone(correct);
     const droppedHttpMinute = conflictingHttpMinute.readSamples[0].admissionByScheduledMinute.find(row => row.phase === 'peak');
     droppedHttpMinute.dropped = 37;

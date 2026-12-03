@@ -149,11 +149,36 @@ const routes = {
     build: () => ({ resource: '/v1/platform/product-access/accounts' }) },
 };
 
+const allMixedRoutes = { ...routes, ...roamingRoutes };
+const routeCycleFor = selected => Object.keys(selected).flatMap(key => Array(selected[key].weight).fill(key));
+
 export function mixedReadRouteContract() {
-  return Object.entries({ ...routes, ...roamingRoutes }).map(([key, { route, denied }]) => ({
+  return Object.entries(allMixedRoutes).map(([key, { route, denied }]) => ({
     key, route: `GET ${route}`, expectedStatus: denied?.[0] ?? 200,
     ...(denied ? { expectedError: denied[1] } : {}),
   }));
+}
+
+export function plannedMixedReadAttempts(schedule) {
+  const cycle = routeCycleFor(allMixedRoutes);
+  const empty = () => Object.fromEntries(Object.keys(allMixedRoutes).map(key => [key, 0]));
+  const total = empty(), byPhase = {};
+  let offset = 0;
+  for (const { phase, planned } of schedule.windows) {
+    const phaseCounts = byPhase[phase] ??= empty();
+    const rounds = Math.floor(planned / cycle.length);
+    for (const key of cycle) {
+      total[key] += rounds;
+      phaseCounts[key] += rounds;
+    }
+    for (let index = 0; index < planned % cycle.length; index += 1) {
+      const key = cycle[(offset + index) % cycle.length];
+      total[key] += 1;
+      phaseCounts[key] += 1;
+    }
+    offset = (offset + planned) % cycle.length;
+  }
+  return { total, byPhase };
 }
 
 export function httpSamplesMeetThresholds(samples) {
@@ -165,8 +190,8 @@ export function httpSamplesMeetThresholds(samples) {
 
 export async function measureMixedReads(request, fixtures, rate, duration,
   { bounded = false, signal, timeline, schedule, started = performance.now() } = {}) {
-  const selectedRoutes = fixtures.roamingCosts ? { ...routes, ...roamingRoutes } : routes;
-  const routeCycle = Object.keys(selectedRoutes).flatMap(key => Array(selectedRoutes[key].weight).fill(key));
+  const selectedRoutes = fixtures.roamingCosts ? allMixedRoutes : routes;
+  const routeCycle = routeCycleFor(selectedRoutes);
   const measurements = new Map();
   const measurementsByPhase = new Map();
   const getSample = (map, key, spec) => {

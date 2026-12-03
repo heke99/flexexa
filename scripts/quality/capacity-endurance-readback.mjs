@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { capacityLoadSchedule, capacityTelemetrySchedule, enduranceReconnect, enduranceSegments } from './capacity-load-schedule.mjs';
-import { mixedReadRouteContract } from './capacity-mixed-routes.mjs';
+import { mixedReadRouteContract, plannedMixedReadAttempts } from './capacity-mixed-routes.mjs';
 import { profile } from './capacity-profile.mjs';
 
 const [directory, revision, scenario, implementationSha256] = process.argv.slice(2);
@@ -38,6 +38,19 @@ function validRoutes(rows, planned, admitted) {
   });
   return valid && rows.reduce((sum, row) => sum + row.attempts, 0) === planned
     && rows.reduce((sum, row) => sum + row.attempts - row.dropped, 0) === admitted;
+}
+
+function verifiesRouteTotals(total, normal, peak) {
+  const normalByKey = new Map(normal.map(row => [row.key, row]));
+  const peakByKey = new Map(peak.map(row => [row.key, row]));
+  return total.every(row => {
+    const usual = normalByKey.get(row.key), busy = peakByKey.get(row.key);
+    const statuses = new Set([...Object.keys(row.statuses), ...Object.keys(usual.statuses), ...Object.keys(busy.statuses)]);
+    return row.dropped === usual.dropped + busy.dropped
+      && row.expectedOutcomes === usual.expectedOutcomes + busy.expectedOutcomes
+      && [...statuses].every(status => (row.statuses[status] ?? 0)
+        === (usual.statuses[status] ?? 0) + (busy.statuses[status] ?? 0));
+  });
 }
 
 function completedWorkload(workload, completionFlag) {
@@ -112,6 +125,7 @@ if (statusText === null) {
   const segments = enduranceSegments(duration);
   const reconnect = enduranceReconnect(segments);
   const httpSchedule = capacityLoadSchedule(segments, 'apiRequestsPerSecond');
+  const routeAttempts = plannedMixedReadAttempts(httpSchedule);
   const expectedHttp = httpSchedule.planned;
   const telemetrySchedule = capacityTelemetrySchedule(segments, reconnect);
   const expectedTelemetry = telemetrySchedule.planned;
@@ -141,7 +155,7 @@ if (statusText === null) {
   requireCheck(result?.readSamples?.length === 1 && http?.plannedRequests === expectedHttp && http.requests === expectedHttp
     && isCount(http.admitted) && http.admitted <= expectedHttp && http.finished === http.admitted, 'HTTP_TOTAL');
   requireCheck(verifiesHttpAdmission(http, httpSchedule), 'HTTP_ADMISSION');
-  requireCheck(result?.readThresholdsPassed === true && validRoutes(http?.routeSamples, expectedHttp, http?.admitted)
+  const httpThresholds = result?.readThresholdsPassed === true && validRoutes(http?.routeSamples, expectedHttp, http?.admitted)
     && Object.keys(http?.routeSamplesByPhase ?? {}).length === 2
     && Object.keys(http?.admissionByPhase ?? {}).length === 2
     && ['normal', 'peak'].every(phase => {
@@ -152,7 +166,16 @@ if (statusText === null) {
         && isCount(counts.admitted) && isCount(counts.dropped) && counts.admitted + counts.dropped === expected
         && counts.finished === counts.admitted && validRoutes(http.routeSamplesByPhase[phase], expected, counts.admitted);
     })
-    && http.admissionByPhase.normal.admitted + http.admissionByPhase.peak.admitted === http.admitted, 'HTTP_THRESHOLDS');
+    && http.admissionByPhase.normal.admitted + http.admissionByPhase.peak.admitted === http.admitted;
+  requireCheck(httpThresholds, 'HTTP_THRESHOLDS');
+  if (httpThresholds) {
+    const { normal, peak } = http.routeSamplesByPhase;
+    const matchesSchedule = (routes, counts) => routes.every(row => row.attempts === counts[row.key]);
+    requireCheck(matchesSchedule(http.routeSamples, routeAttempts.total)
+      && matchesSchedule(normal, routeAttempts.byPhase.normal)
+      && matchesSchedule(peak, routeAttempts.byPhase.peak), 'HTTP_ROUTE_SCHEDULE');
+    requireCheck(verifiesRouteTotals(http.routeSamples, normal, peak), 'HTTP_ROUTE_RECONCILIATION');
+  }
   requireCheck(telemetry?.planned === expectedTelemetry && telemetry.scheduled === expectedTelemetry &&
     telemetry.committed === expectedTelemetry && telemetry.allObservationsCommitted === true, 'TELEMETRY_TOTAL');
   requireCheck(verifiesTelemetryAdmission(result?.telemetry?.samples, telemetrySchedule, telemetryBySource), 'TELEMETRY_ADMISSION');
