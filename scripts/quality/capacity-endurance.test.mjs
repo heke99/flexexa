@@ -35,6 +35,8 @@ test('full endurance readback verifies report completeness and actual telemetry 
       ...(expectedError ? { errorCodes: { [expectedError]: attempts } } : { p95Ms: 1, p99Ms: 2 }) };
   });
   const admission = count => ({ planned: count, scheduled: count, admitted: count, finished: count, dropped: 0, unreached: 0 });
+  const telemetrySegments = enduranceSegments(86_400);
+  const telemetryWindows = capacityTelemetrySchedule(telemetrySegments, enduranceReconnect(telemetrySegments)).windows;
   const completed = { cadenceSeconds: 60, planned: 1_440, attempted: 1_440, completed: 1_440, missed: 0,
     unreached: 0, failedStage: null };
   const sources = { normal_observation: 19_734_000, peak_observation: 360_000, reconnect_observation: 12_000 };
@@ -56,7 +58,10 @@ test('full endurance readback verifies report completeness and actual telemetry 
       routeSamples: routes(8_760_000), routeSamplesByPhase: { normal: routes(8_580_000), peak: routes(180_000) } }],
     telemetry: {
       samples: [{ scheduledSeconds: 86_400, planned: 20_106_000, scheduled: 20_106_000,
-        committed: 20_106_000, allObservationsCommitted: true, committedBySource: sources }],
+        admitted: 20_106_000, finished: 20_106_000, committed: 20_106_000, dropped: 0, failures: {},
+        allObservationsCommitted: true, committedBySource: sources,
+        admissionByScheduledMinute: telemetryWindows.map(({ minute, phase, planned }) => ({ minute, phase, ...admission(planned) })),
+        admissionByPhase: { normal: admission(19_734_000), peak: admission(360_000), reconnect: admission(12_000) } }],
       reconciliation: { incorrectRows: 0, storedEnergyWh: 123, expectedEnergyWh: 123,
         history: { available: true, observations: 20_106_003, exactReplayDeduplicated: true, lateObservationRetained: true,
           conflictingReplayExcluded: true } },
@@ -92,6 +97,24 @@ test('full endurance readback verifies report completeness and actual telemetry 
     const wrongSource = structuredClone(correct);
     wrongSource.telemetry.samples[0].committedBySource.normal_observation += 1;
     wrongSource.telemetry.samples[0].committedBySource.reconnect_observation -= 1;
+    const droppedObservations = structuredClone(correct);
+    droppedObservations.telemetry.samples[0].dropped = 37;
+    const failedWrites = structuredClone(correct);
+    failedWrites.telemetry.samples[0].failures = { TELEMETRY_WRITE_ERROR: 1 };
+    const missingFinished = structuredClone(correct);
+    delete missingFinished.telemetry.samples[0].finished;
+    const wrongPhaseAdmission = structuredClone(correct);
+    wrongPhaseAdmission.telemetry.samples[0].admissionByPhase.peak.finished -= 1;
+    const conflictingMinute = structuredClone(correct);
+    const minute = conflictingMinute.telemetry.samples[0].admissionByScheduledMinute.find(row => row.phase === 'peak');
+    minute.dropped = 37;
+    minute.admitted -= 37;
+    minute.finished -= 37;
+    const repeatedMinute = structuredClone(correct);
+    const repeatedWindows = repeatedMinute.telemetry.samples[0].admissionByScheduledMinute;
+    repeatedWindows[0] = repeatedWindows[1];
+    const duplicateSample = structuredClone(correct);
+    duplicateSample.telemetry.samples.push(duplicateSample.telemetry.samples[0]);
     const wrongHistory = structuredClone(correct);
     wrongHistory.telemetry.reconciliation.history.observations -= 1;
     const missingWh = structuredClone(correct);
@@ -123,6 +146,10 @@ test('full endurance readback verifies report completeness and actual telemetry 
     delete missingFingerprint.implementationSha256;
     for (const [report, status, failure] of [
       [wrongSource, {}, 'TELEMETRY_BY_SOURCE'], [wrongHistory, {}, 'TELEMETRY_HISTORY_TOTAL'],
+      [droppedObservations, {}, 'TELEMETRY_ADMISSION'], [failedWrites, {}, 'TELEMETRY_ADMISSION'],
+      [missingFinished, {}, 'TELEMETRY_ADMISSION'], [wrongPhaseAdmission, {}, 'TELEMETRY_ADMISSION'],
+      [conflictingMinute, {}, 'TELEMETRY_ADMISSION'], [repeatedMinute, {}, 'TELEMETRY_ADMISSION'],
+      [duplicateSample, {}, 'TELEMETRY_ADMISSION'],
       [missingWh, {}, 'TELEMETRY_READBACK'], [missingRoute, {}, 'HTTP_THRESHOLDS'],
       [missingPhase, {}, 'HTTP_THRESHOLDS'], [missingPlanCounts, {}, 'PLAN_JOBS'],
       [inconsistentBilling, {}, 'BILLING_JOBS'],

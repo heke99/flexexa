@@ -46,6 +46,23 @@ function completedWorkload(workload, completionFlag) {
     && workload.missed === 0 && workload.unreached === 0;
 }
 
+function verifiesTelemetryAdmission(samples, schedule, bySource) {
+  if (!Array.isArray(samples) || samples.length !== 1) return false;
+  const [sample] = samples;
+  if (sample?.admitted !== schedule.planned || sample.finished !== schedule.planned || sample.dropped !== 0
+    || !sample.failures || typeof sample.failures !== 'object' || Array.isArray(sample.failures)
+    || Object.keys(sample.failures).length !== 0) return false;
+  const withoutLoss = (receipt, planned) => receipt?.planned === planned && receipt.scheduled === planned
+    && receipt.admitted === planned && receipt.finished === planned && receipt.dropped === 0 && receipt.unreached === 0;
+  const phases = sample.admissionByPhase;
+  if (!phases || Object.keys(phases).length !== Object.keys(bySource).length
+    || !Object.entries(bySource).every(([source, count]) => withoutLoss(phases[source.replace(/_observation$/, '')], count))) return false;
+  const windows = sample.admissionByScheduledMinute;
+  if (!Array.isArray(windows) || windows.length !== schedule.windows.length) return false;
+  const byMinuteAndPhase = new Map(windows.map(row => [`${row?.minute}:${row?.phase}`, row]));
+  return schedule.windows.every(({ minute, phase, planned }) => withoutLoss(byMinuteAndPhase.get(`${minute}:${phase}`), planned));
+}
+
 async function read(name) {
   try {
     return await readFile(join(directory, name), 'utf8');
@@ -109,6 +126,7 @@ if (statusText === null) {
     && http.admissionByPhase.normal.admitted + http.admissionByPhase.peak.admitted === http.admitted, 'HTTP_THRESHOLDS');
   requireCheck(telemetry?.planned === expectedTelemetry && telemetry.scheduled === expectedTelemetry &&
     telemetry.committed === expectedTelemetry && telemetry.allObservationsCommitted === true, 'TELEMETRY_TOTAL');
+  requireCheck(verifiesTelemetryAdmission(result?.telemetry?.samples, telemetrySchedule, telemetryBySource), 'TELEMETRY_ADMISSION');
   requireCheck(telemetry?.committedBySource && Object.keys(telemetry.committedBySource).length === Object.keys(telemetryBySource).length
     && Object.entries(telemetryBySource).every(([source, count]) => telemetry.committedBySource[source] === count),
   'TELEMETRY_BY_SOURCE');
