@@ -44,6 +44,7 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
   const completed = { cadenceSeconds: 60, planned: 1_440, attempted: 1_440, completed: 1_440, missed: 0,
     unreached: 0, failedStage: null };
   const sources = { normal_observation: 19_734_000, peak_observation: 360_000, reconnect_observation: 12_000 };
+  const workerRole = { role: 'charging_worker', login: 'capacity_plan_restart', rls: true, bypass: false };
   const correct = {
     scope: 'local_loopback_native_postgres', phase: 'endurance', scenario: 'concentrated',
     revision, implementationSha256, fixtureVehicles: 12_000, vehicleAccess: { fleetTenants: 1 }, readThresholdsPassed: true,
@@ -51,7 +52,17 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
       scheduleCompleted: true, reconnect: { additionalEvents: 12_000 },
       storagePlan: { fitsStorageBudget: true }, storage: { stopReason: null },
       planWorkload: { cadenceSeconds: 60, plannedIntervals: 1_440, submitted: 1_440, completed: 1_440,
-        missedIntervals: 0, failedStage: null, scheduledComplete: true, allIntervalsCompleted: true },
+        missedIntervals: 0, failedStage: null, scheduledComplete: true, allIntervalsCompleted: true,
+        matchedCompanies: 1, superseded: 1_439, reconciledVehiclePlans: 34_560, reconciledEnergyWh: 197_856_000,
+        admissionP95Ms: 1, workerP95Ms: 2,
+        lostAcknowledgement: { initialState: 'queued', claimedState: 'running', persistedState: 'completed',
+          firstWorkerExitSignal: 'SIGKILL', restartedWorkerOutcome: 'idle', attemptsBefore: 0, attemptsAfterRestart: 1,
+          seriesRows: 1, claimPreserved: true, resultPreserved: true, workerRole,
+          durableMs: 1, restartMs: 1, separateWorkerConnectionsMax: 1 },
+        leaseTakeover: { initialState: 'queued', previousResult: null, firstWorkerExitSignal: 'SIGKILL',
+          beforeExpiryOutcome: 'idle', leaseExpiry: 'synthetic_timestamp_for_one_fixture',
+          attemptsBeforeRecovery: 1, attemptsAfterRecovery: 2, replacementLease: true,
+          workerAfterRecovery: 'idle', seriesRows: 2, workerRole, recoveryMs: 1, separateWorkerConnectionsMax: 1 } },
       reportWorkload: { ...completed, accepted: 1_440, expectedDenials: 2, observedDenials: 2, allReportsCompleted: true },
       operatorCdrWorkload: { ...completed, reconciled: true, allImportsCompleted: true },
       billingWorkload: { ...completed, accepted: 2_880, processed: 2_880, denied: 2, failureStates: 1_440, paidStates: 1_440,
@@ -91,10 +102,33 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
     assert.equal(passed.result.accepted, true);
     assert.deepEqual(passed.result.reportedTelemetryBySource, sources);
     assert.equal(passed.result.reportedImplementationSha256, implementationSha256);
-    const distributed = { ...correct, scenario: 'distributed', vehicleAccess: { fleetTenants: 12 } };
+    const distributed = structuredClone(correct);
+    distributed.scenario = 'distributed';
+    distributed.vehicleAccess.fleetTenants = 12;
+    Object.assign(distributed.endurance.planWorkload, { matchedCompanies: 12, superseded: 1_428 });
+    distributed.endurance.planWorkload.leaseTakeover.seriesRows = 1;
     const distributedResult = await check(distributed, {}, 'distributed');
     assert.equal(distributedResult.exit, 0);
     assert.equal(distributedResult.result.reportedFleetTenants, 12);
+    const missingLeaseTakeover = structuredClone(correct);
+    delete missingLeaseTakeover.endurance.planWorkload.leaseTakeover;
+    const repeatedAfterLostAck = structuredClone(correct);
+    repeatedAfterLostAck.endurance.planWorkload.lostAcknowledgement.attemptsAfterRestart = 2;
+    const incompletePlanReadback = structuredClone(distributed);
+    incompletePlanReadback.endurance.planWorkload.matchedCompanies = 11;
+    incompletePlanReadback.endurance.planWorkload.reconciledEnergyWh -= 1;
+    const planFailures = [];
+    for (const [label, report, scenario, failure] of [
+      ['missing lease takeover', missingLeaseTakeover, 'concentrated', 'PLAN_RECOVERY'],
+      ['double execution after lost acknowledgement', repeatedAfterLostAck, 'concentrated', 'PLAN_RECOVERY'],
+      ['one missing company and mismatched plan Wh', incompletePlanReadback, 'distributed', 'PLAN_COVERAGE'],
+    ]) {
+      const { exit, result } = await check(report, {}, scenario);
+      t.diagnostic(JSON.stringify({ label, exit, accepted: result.accepted, failures: result.failures }));
+      planFailures.push({ exit, failures: result.failures });
+    }
+    assert.deepEqual(planFailures, [{ exit: 2, failures: ['PLAN_RECOVERY'] },
+      { exit: 2, failures: ['PLAN_RECOVERY'] }, { exit: 2, failures: ['PLAN_COVERAGE'] }]);
     const wrongWh = structuredClone(correct);
     wrongWh.telemetry.reconciliation.storedEnergyWh -= 1;
     wrongWh.telemetry.reconciliation.expectedEnergyWh -= 1;

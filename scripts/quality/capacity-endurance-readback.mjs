@@ -4,6 +4,7 @@ import { capacityLoadSchedule, capacityTelemetrySchedule, enduranceReconnect, en
 import { mixedReadRouteContract, plannedMixedReadAttempts } from './capacity-mixed-routes.mjs';
 import { profile } from './capacity-profile.mjs';
 import { expectedEnduranceShadowWh } from './capacity-telemetry.mjs';
+import { expectedEndurancePlanCoverage, verifiesEndurancePlanRecovery } from './capacity-endurance-plans.mjs';
 
 const [directory, revision, scenario, implementationSha256] = process.argv.slice(2);
 if (process.argv.length !== 6 || !/^[a-f0-9]{40}$/.test(revision)
@@ -140,6 +141,8 @@ if (statusText === null) {
   const telemetry = result?.telemetry?.samples?.[0];
   const reconciled = result?.telemetry?.reconciliation;
   const load = result?.endurance;
+  const expectedFleetTenants = profile.scenarios[scenario].fleetTenants;
+  const fleetMatches = result?.vehicleAccess?.fleetTenants === expectedFleetTenants;
   const failures = [];
   function requireCheck(condition, code) {
     if (!condition) failures.push(code);
@@ -150,7 +153,7 @@ if (statusText === null) {
     && status.reportBytes === Buffer.byteLength(nativeText) && status.reportBytes > 0, 'FINAL_REPORT_INTEGRITY');
   requireCheck(rows.length === 1 && result?.scenario === scenario && result.revision === revision &&
     result.fixtureVehicles === profile.vehicleCapacityMinimum, 'CANDIDATE_SCOPE');
-  requireCheck(result?.vehicleAccess?.fleetTenants === profile.scenarios[scenario].fleetTenants, 'FLEET_TENANTS');
+  requireCheck(fleetMatches, 'FLEET_TENANTS');
   requireCheck(result?.implementationSha256 === implementationSha256, 'IMPLEMENTATION_FINGERPRINT');
   requireCheck(load?.scheduleCompleted === true && http?.scheduledSeconds === duration &&
     telemetry?.scheduledSeconds === duration && load.reconnect?.additionalEvents === reconnect.additionalEvents, 'SCHEDULE');
@@ -194,10 +197,16 @@ if (statusText === null) {
   requireCheck(load?.storagePlan?.fitsStorageBudget === true && load.storage?.stopReason === null &&
     !load.readbackError, 'STORAGE_AND_READBACK');
   const plan = load?.planWorkload;
-  requireCheck(plan?.cadenceSeconds === cadence && plan.plannedIntervals === expectedIntervals
+  const planComplete = plan?.cadenceSeconds === cadence && plan.plannedIntervals === expectedIntervals
     && plan.submitted === expectedIntervals && plan.completed === expectedIntervals
     && plan.missedIntervals === 0 && plan.failedStage === null && plan.scheduledComplete === true
-    && plan.allIntervalsCompleted === true, 'PLAN_JOBS');
+    && plan.allIntervalsCompleted === true;
+  requireCheck(planComplete, 'PLAN_JOBS');
+  if (planComplete && fleetMatches && result.scenario === scenario) {
+    requireCheck(Object.entries(expectedEndurancePlanCoverage(expectedIntervals, expectedFleetTenants))
+      .every(([key, value]) => plan[key] === value), 'PLAN_COVERAGE');
+    requireCheck(verifiesEndurancePlanRecovery(plan, expectedFleetTenants), 'PLAN_RECOVERY');
+  }
   requireCheck(completedWorkload(load?.reportWorkload, 'allReportsCompleted')
     && load.reportWorkload.accepted === load.reportWorkload.completed
     && load.reportWorkload.expectedDenials === 2 && load.reportWorkload.observedDenials === 2, 'REPORTS');
@@ -214,7 +223,7 @@ if (statusText === null) {
   console.log(JSON.stringify({ complete: status.status === 'finished', accepted: failures.length === 0,
     failures, expectedHttp, expectedTelemetry, chargingRevision: result?.revision ?? null,
     expectedScenario: scenario, reportedScenario: result?.scenario ?? null,
-    expectedFleetTenants: profile.scenarios[scenario].fleetTenants, reportedFleetTenants: result?.vehicleAccess?.fleetTenants ?? null,
+    expectedFleetTenants, reportedFleetTenants: result?.vehicleAccess?.fleetTenants ?? null,
     expectedImplementationSha256: implementationSha256, reportedImplementationSha256: result?.implementationSha256 ?? null,
     reportedHttp: http?.requests ?? null, reportedTelemetry: telemetry?.committed ?? null,
     reportedTelemetryBySource: telemetry?.committedBySource ?? null,
