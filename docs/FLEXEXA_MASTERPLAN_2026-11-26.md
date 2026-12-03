@@ -25,7 +25,7 @@ Alla fyra delar har genomfört arbete och öppna slutprov. Av de 17 särskilda a
 
 | Fynd | Gäller nu | Nästa åtgärd |
 | --- | --- | --- |
-| F-01 | Båda tiominuterstopparna och det skalade uthållighetsprovet passerade lokalt. | Kör hela dygnsprofilen med 12 000 fordon och full avstämning. Förkontrollen uppmätte 1 200 MiB på tjänstens lokala disk mot kravet på 9 562 MiB. |
+| F-01 | Båda tiominuterstopparna och det skalade uthållighetsprovet passerade lokalt. | Kör hela dygnsprofilen med 12 000 fordon och full avstämning. Det diskbaserade provet den 2–3 december hade en sista puls efter 23 timmar och 35 minuter. Slutrapport och slutavstämning saknas. [Kapacitetsjournal](progress/capacity-verification.md#slutavläsning-den-3-december) |
 | F-02 | Den senaste verifierade sandbox- och produktionsbilden hade noll höga och kritiska ECR-fynd. | Skanna nästa exakta digest före aktivering. |
 | F-03 | Den samlade kundportalen passerade det inloggade mobilprovet på skyddad preview, inklusive laddhistorik, kontoisolering, integritet och tvåsessioners återkallelse. Alla 38 kontrollräkningar var noll efter städning. | Webbkoden och Commerce-API:t är publicerade och verifierade. Kundaktivering behöver ett avgränsat urval. |
 | F-04 | Signerad förnyelse med kredit och återspelning passerade i lokal Commerce. `bd44a12` kan återuppta kontrollen av samma testfaktura när klockan nått betalningstiden och Stripe ännu behandlar fakturan. | Kör automatisk förnyelse från ett betalt v5-testköp och stäm av Stripe, worker och kundfaktura. |

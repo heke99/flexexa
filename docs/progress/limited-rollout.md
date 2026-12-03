@@ -7,7 +7,7 @@ Första omgången omfattar högst ett godkänt företag per produktkombination o
 3. Anslut en registrerad partners verkliga OAuth-klient till pilotkontot. Verifiera att ett uttryckligt mandat via `/v1/accounts/{accountId}/partner-consents` begränsar partnern till valda fordon och scopes. Kontrollera ett tillåtet anrop, ett anrop mot fel företag och ett försök utanför beviljat scope. Referensklienten finns i laddbackendens `examples/partner-client.mjs`.
 4. Återkalla pilotmandatet och verifiera att nya partneranrop nekas och att tidigare köat arbete inte får ny effekt. Vid fel, återkalla de produkttilldelningar pilotprovet skapade och kontrollera att övriga rättigheter fortfarande fungerar. Spara tid, utfall och korrelations-ID utan token eller personuppgifter.
 
-R57:s hanterade återställningsövning är senarelagd för den begränsade utrullningen. Dygnsprovet med 12 000 fordon hör till underlaget för breddlansering. Körningen den 1–2 december stoppades av minnesvakten efter 21 timmar och fem minuter och behöver köras om. Enode och den fysiska laddpiloten är senarelagda. [Beslut](../DECISIONS.md) · [Byggordning](../FLEXEXA_REVISED_BUILD_ORDER_2026-11-22.md)
+R57:s hanterade återställningsövning är senarelagd för den begränsade utrullningen. Dygnsprovet med 12 000 fordon hör till underlaget för breddlansering. Körningen den 1–2 december stoppades av minnesvakten efter 21 timmar och fem minuter och behöver köras om. Det diskbaserade omprovet den 2–3 december gav en sista puls efter 23 timmar och 35 minuter. Slutrapport och verifierad acceptans saknas. Enode och den fysiska laddpiloten är senarelagda. [Beslut](../DECISIONS.md) · [Byggordning](../FLEXEXA_REVISED_BUILD_ORDER_2026-11-22.md)
 
 ## Lokal verifiering 2026-11-23
 

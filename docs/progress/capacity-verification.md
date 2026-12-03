@@ -574,3 +574,9 @@ Den ordinarie lagringsförkontrollen passerade på den diskbaserade arbetsytan m
 Det diskbaserade dygnsprovet med 12 000 fordon startade lastfasen den 2 december kl. 18.25 svensk tid. Körningen använder Flexexa `056be02` och laddrepo `c98a41a`. Den isolerade lokala PostgreSQL-körningen håller ordinarie minnes- och diskreserver. Läs slutstatusen tillsammans med rårapporten med det versionsbundna avstämningsverktyget. [Pågående körning](../../../scratch/f01-native-disk-day.zdPknS/)
 
 Första minutens avläsning visade aktiv lastfas, 11 994 MiB ledigt på testdisken och 8 028 MiB kvar till värdmiljöns minnesgräns. Den fasta 24-timmarsfasen väntas sluta den 3 december kl. 18.25 svensk tid. Slutavstämningen följer efter lastfasen. En engångskörning för att läsa slutrapporten är registrerad till den 3 december omkring kl. 20.00 svensk tid.
+
+### Slutavläsning den 3 december
+
+Den sista övervakningspulsen för körningen den 2–3 december kom kl. 18.00.26 svensk tid, efter 23 timmar och 35 minuters övervakning och cirka 25 minuter före planerat fasslut. Den visade 3 686 MiB ledigt på testdisken och 8 214 MiB kvar till värdmiljöns minnesgräns. Över hela pulsjournalen var minsta observerade minnesmarginal 7 807 MiB. Journalen innehåller inget stopp från vakten.
+
+Vid slutavläsningen var båda körprocesserna borta. Den aktuella värdmiljöns starttid var kl. 20.33.57 svensk tid, efter den sista övervakningspulsen. Rårapporten var tom och slutstatusen saknades. Det versionsbundna avstämningsverktyget gav exitkod 3 och `FINAL_STATUS_UNAVAILABLE`. Exakt avbrottstid och avbrottsorsak är okända. Antal HTTP- och telemetriutfall, ruttgränser och databasens slutavstämning saknar verifierbart utfall. Körningen är öppen för acceptans och råfilerna ligger kvar. [Avläsningsbevis](evidence/2026-12-03-f01-native-disk-incomplete.json)

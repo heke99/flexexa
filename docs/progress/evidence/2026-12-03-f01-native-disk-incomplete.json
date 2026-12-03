@@ -1,0 +1,63 @@
+{
+  "runDirectory": "/workspace/scratch/f01-native-disk-day.zdPknS",
+  "flexexaRevision": "056be02d0e682f9264d3270b32ec1c8e8d296ac9",
+  "chargingRevision": "c98a41aacc63e0422c245c9e763044d69067a1e4",
+  "plannedDurationSeconds": 86400,
+  "fixtureVehiclesConfigured": 12000,
+  "phaseStartedAt": "2026-12-02T17:25:33.316000+00:00",
+  "plannedPhaseEndAt": "2026-12-03T17:25:33.316000+00:00",
+  "lastHeartbeat": {
+    "atUtc": "2026-12-03T17:00:26.970979+00:00",
+    "elapsedSeconds": 84900,
+    "phaseReady": true,
+    "parentUsedMiB": 8169,
+    "parentHeadroomMiB": 8214,
+    "scratchFreeMiB": 3686
+  },
+  "lastConfirmedPhaseElapsedSeconds": 84893,
+  "heartbeatSamples": 1416,
+  "minimumSampledFreeMiB": 3686,
+  "minimumSampledMemoryHeadroomMiB": 7807,
+  "guardEventsRecorded": 0,
+  "inspectionHostBootAt": "2026-12-03T19:33:57+00:00",
+  "supervisorPid": 229207,
+  "programPid": 229210,
+  "supervisorPidPresent": false,
+  "programPidPresent": false,
+  "finalStatusPresent": false,
+  "rawReportBytes": 0,
+  "programExit": null,
+  "stopCause": null,
+  "readbackExit": 3,
+  "readback": {
+    "complete": false,
+    "accepted": false,
+    "reason": "FINAL_STATUS_UNAVAILABLE"
+  },
+  "rawFiles": {
+    "command.json": {
+      "bytes": 1155,
+      "sha256": "27dbcd3817751675b0d2dd0d79234d0f6d5f1a356d2da053bdbe3aed25b0859b"
+    },
+    "start.json": {
+      "bytes": 378,
+      "sha256": "818d9529528a6c5b5e475b276ea91a99bf891b388b1fd93730f0d4e3c0e85022"
+    },
+    "watch.jsonl": {
+      "bytes": 233745,
+      "sha256": "6244b7a13eb14fb52d014e280f70390081e420b9cf0416228d60f9a29c19f796"
+    },
+    "native.stderr": {
+      "bytes": 35,
+      "sha256": "9a8d227ce77c8c0a44fcd906ecdba6d01ba65ccf45d1c459aaae42e661e1f0ec"
+    },
+    "native.jsonl": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "supervisor.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}
