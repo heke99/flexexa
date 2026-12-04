@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { setImmediate as yieldLoop, setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { enduranceStorageGuard, projectEnduranceStorage } from './capacity-endurance.mjs';
 import { capacityIdentity } from './capacity-identity.mjs';
-import { httpSamplesMeetThresholds, measureMixedReads } from './capacity-mixed-routes.mjs';
+import { httpSamplesMeetThresholds, measureMixedReads, mixedReadRouteContract, plannedMixedReadAttempts } from './capacity-mixed-routes.mjs';
 import { capacityTimings } from './capacity-timings.mjs';
 import { capacityAdmission } from './capacity-admission.mjs';
 import { capacityLoadSchedule, capacityTelemetrySchedule, enduranceReconnect, enduranceSegments } from './capacity-load-schedule.mjs';
@@ -21,39 +21,88 @@ import { prepareCapacityPlanWorkerRehearsals } from './capacity-plan-worker-rehe
 
 const unpack = token => JSON.parse(Buffer.from(token.split('.')[1], 'base64url'));
 
-test('full endurance readback verifies report completeness and actual telemetry independently of aggregate receipts', async () => {
+test('full endurance readback verifies HTTP and telemetry admission independently of aggregate receipts', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'capacity-readback-'));
   const program = fileURLToPath(new URL('./capacity-endurance-readback.mjs', import.meta.url));
   const revision = 'a'.repeat(40);
-  const route = { withinProposedThresholds: true, wrongPayload: 0, unauthorizedSuccess: 0 };
+  const implementationSha256 = 'b'.repeat(64);
+  const routeContract = mixedReadRouteContract();
+  const routes = counts => routeContract.map(({ key, route, expectedStatus, expectedError }) => {
+    const attempts = counts[key];
+    return { key, route, expectedStatus, expectedError, attempts, dropped: 0,
+      statuses: { [expectedStatus]: attempts }, expectedOutcomes: attempts, unexpectedOutcomes: 0,
+      wrongPayload: 0, unauthorizedSuccess: 0,
+      ...(expectedError ? { errorCodes: { [expectedError]: attempts } } : { p95Ms: 1, p99Ms: 2 }) };
+  });
+  const admission = count => ({ planned: count, scheduled: count, admitted: count, finished: count, dropped: 0, unreached: 0 });
+  const telemetrySegments = enduranceSegments(86_400);
+  const httpSchedule = capacityLoadSchedule(telemetrySegments, 'apiRequestsPerSecond');
+  const attempts = plannedMixedReadAttempts(httpSchedule);
+  assert.equal(attempts.total.deep_vehicle_page, 1_208_276);
+  assert.equal(attempts.byPhase.peak.deep_vehicle_page, 24_828);
+  const telemetryWindows = capacityTelemetrySchedule(telemetrySegments, enduranceReconnect(telemetrySegments)).windows;
+  const completed = { cadenceSeconds: 60, planned: 1_440, attempted: 1_440, completed: 1_440, missed: 0,
+    unreached: 0, failedStage: null };
   const sources = { normal_observation: 19_734_000, peak_observation: 360_000, reconnect_observation: 12_000 };
+  const workerRole = { role: 'charging_worker', login: 'capacity_plan_restart', rls: true, bypass: false };
   const correct = {
     scope: 'local_loopback_native_postgres', phase: 'endurance', scenario: 'concentrated',
-    revision, fixtureVehicles: 12_000, readThresholdsPassed: true,
+    revision, implementationSha256, fixtureVehicles: 12_000, vehicleAccess: { fleetTenants: 1 }, readThresholdsPassed: true,
     endurance: {
       scheduleCompleted: true, reconnect: { additionalEvents: 12_000 },
-      storagePlan: { fitsStorageBudget: true }, storage: { stopReason: null },
-      planWorkload: { allIntervalsCompleted: true }, reportWorkload: { allReportsCompleted: true },
-      operatorCdrWorkload: { allImportsCompleted: true }, billingWorkload: { allBillingCompleted: true },
+      startingFreeMiB: 24_000,
+      storagePlan: { availableMiB: 24_100, projectedRows: 20_106_003, projectedRelationMiB: 7_805,
+        nonTelemetryMiB: 4_096, guardReserveMiB: 512, minimumRequiredMiB: 12_413, shortfallMiB: 0, fitsStorageBudget: true },
+      storage: { minimumFreeMiB: 512, minimumObservedMiB: 15_000, largestDropMiB: 80, stopThresholdMiB: 592, stopReason: null },
+      planWorkload: { cadenceSeconds: 60, plannedIntervals: 1_440, submitted: 1_440, completed: 1_440,
+        missedIntervals: 0, failedStage: null, scheduledComplete: true, allIntervalsCompleted: true,
+        matchedCompanies: 1, superseded: 1_439, reconciledVehiclePlans: 34_560, reconciledEnergyWh: 197_856_000,
+        admissionP95Ms: 1, workerP95Ms: 2,
+        lostAcknowledgement: { initialState: 'queued', claimedState: 'running', persistedState: 'completed',
+          firstWorkerExitSignal: 'SIGKILL', restartedWorkerOutcome: 'idle', attemptsBefore: 0, attemptsAfterRestart: 1,
+          seriesRows: 1, claimPreserved: true, resultPreserved: true, workerRole,
+          durableMs: 1, restartMs: 1, separateWorkerConnectionsMax: 1 },
+        leaseTakeover: { initialState: 'queued', previousResult: null, firstWorkerExitSignal: 'SIGKILL',
+          beforeExpiryOutcome: 'idle', leaseExpiry: 'synthetic_timestamp_for_one_fixture',
+          attemptsBeforeRecovery: 1, attemptsAfterRecovery: 2, replacementLease: true,
+          workerAfterRecovery: 'idle', seriesRows: 2, workerRole, recoveryMs: 1, separateWorkerConnectionsMax: 1 } },
+      reportWorkload: { ...completed, accepted: 1_440, expectedDenials: 2, observedDenials: 2, allReportsCompleted: true,
+        detailPages: 2_880, reconciledRows: 156_960, reconciledEnergyWh: 524_980_800,
+        reconciledCostExcludingVatMinor: 27_082_080, p95Ms: 200, latencyMethod: 'bounded_hdr_3_significant_figures' },
+      operatorCdrWorkload: { ...completed, originals: 1_440, corrections: 1_440, replays: 1_440, rejected: 4_320,
+        documents: 1_440, revisions: 2_880, accounts: 1, currentWh: 8_308_080, currentCostExcludingVatMinor: 229_680,
+        historyWh: 16_544_160, historyCostExcludingVatMinor: 463_680, reconciled: true, allImportsCompleted: true },
+      billingWorkload: { ...completed, accepted: 2_880, processed: 2_880, denied: 2, failureStates: 1_440, paidStates: 1_440,
+        ingress: { role: 'charging_ingress', login: 'capacity_billing_ingress', rls: true, can_insert: true,
+          can_read: false, can_change_subscription: false },
+        providerRetrievals: 10_080, p95Ms: 180,
+        replays: 1_440, inbox: { total: 2_880, processed: 2_880, invalid: 0 }, reconciled: true, allBillingCompleted: true },
     },
     readSamples: [{ scheduledSeconds: 86_400, plannedRequests: 8_760_000, requests: 8_760_000, admitted: 8_760_000,
-      routeSamples: [route], routeSamplesByPhase: { normal: [route], peak: [route] } }],
+      finished: 8_760_000, admissionByPhase: { normal: admission(8_580_000), peak: admission(180_000) },
+      admissionByScheduledMinute: httpSchedule.windows.map(({ minute, phase, planned }) => ({ minute, phase, ...admission(planned) })),
+      droppedByScheduledMinute: {},
+      routeSamples: routes(attempts.total),
+      routeSamplesByPhase: { normal: routes(attempts.byPhase.normal), peak: routes(attempts.byPhase.peak) } }],
     telemetry: {
       samples: [{ scheduledSeconds: 86_400, planned: 20_106_000, scheduled: 20_106_000,
-        committed: 20_106_000, allObservationsCommitted: true, committedBySource: sources }],
-      reconciliation: { incorrectRows: 0, storedEnergyWh: 123, expectedEnergyWh: 123,
+        admitted: 20_106_000, finished: 20_106_000, committed: 20_106_000, dropped: 0, failures: {},
+        allObservationsCommitted: true, committedBySource: sources,
+        admissionByScheduledMinute: telemetryWindows.map(({ minute, phase, planned }) => ({ minute, phase, ...admission(planned) })),
+        admissionByPhase: { normal: admission(19_734_000), peak: admission(360_000), reconnect: admission(12_000) } }],
+      reconciliation: { shadowRows: 12_000, incorrectRows: 0, storedEnergyWh: 724_356_042_000, expectedEnergyWh: 724_356_042_000,
         history: { available: true, observations: 20_106_003, exactReplayDeduplicated: true, lateObservationRetained: true,
           conflictingReplayExcluded: true } },
     },
   };
-  async function check(report, change = {}) {
+  async function check(report, change = {}, expectedScenario = 'concentrated', flags = []) {
     const text = JSON.stringify(report) + '\n';
     await writeFile(join(directory, 'native.jsonl'), text);
     await writeFile(join(directory, 'final.json'), JSON.stringify({
       status: 'finished', dockerExit: 0, guardStopReason: null, elapsedSeconds: 86_410,
       reportBytes: Buffer.byteLength(text), ...change,
     }));
-    const child = spawnSync(process.execPath, [program, directory, revision], { encoding: 'utf8' });
+    const child = spawnSync(process.execPath, [program, directory, revision, expectedScenario, implementationSha256, ...flags], { encoding: 'utf8' });
     assert.equal(child.stderr, '');
     return { exit: child.status, result: JSON.parse(child.stdout) };
   }
@@ -62,13 +111,257 @@ test('full endurance readback verifies report completeness and actual telemetry 
     assert.equal(passed.exit, 0);
     assert.equal(passed.result.accepted, true);
     assert.deepEqual(passed.result.reportedTelemetryBySource, sources);
+    assert.equal(passed.result.reportedImplementationSha256, implementationSha256);
+    const changedReport = structuredClone(correct);
+    changedReport.endurance.reportWorkload.p95Ms = 201;
+    const expectedDigest = createHash('sha256').update(JSON.stringify(correct) + '\n').digest('hex');
+    const swapped = await check(changedReport, { reportSha256: expectedDigest });
+    t.diagnostic(JSON.stringify({ label: 'same-size replacement report', exit: swapped.exit, accepted: swapped.result.accepted }));
+    assert.equal(swapped.exit, 2);
+    assert.deepEqual(swapped.result.failures, ['FINAL_REPORT_INTEGRITY']);
+    const requireDigest = ['--require-report-sha256'];
+    const missingDigest = await check(correct, {}, 'concentrated', requireDigest);
+    assert.equal(missingDigest.exit, 2);
+    assert.deepEqual(missingDigest.result.failures, ['FINAL_REPORT_INTEGRITY']);
+    const withDigest = await check(correct, { reportSha256: expectedDigest }, 'concentrated', requireDigest);
+    assert.equal(withDigest.exit, 0);
+    assert.equal(withDigest.result.reportSha256, expectedDigest);
+    const distributed = structuredClone(correct);
+    distributed.scenario = 'distributed';
+    distributed.vehicleAccess.fleetTenants = 12;
+    Object.assign(distributed.endurance.planWorkload, { matchedCompanies: 12, superseded: 1_428 });
+    distributed.endurance.planWorkload.leaseTakeover.seriesRows = 1;
+    distributed.endurance.operatorCdrWorkload.accounts = 12;
+    const distributedResult = await check(distributed, {}, 'distributed');
+    assert.equal(distributedResult.exit, 0);
+    assert.equal(distributedResult.result.reportedFleetTenants, 12);
+    const billingFailures = [];
+    for (const [label, change] of [
+      ['billing ingress can read inbox', billing => { billing.ingress.can_read = true; }],
+      ['billing ingress can change subscriptions', billing => { billing.ingress.can_change_subscription = true; }],
+      ['billing provider readback missing', billing => { billing.providerRetrievals = 0; }],
+      ['billing latency measurement missing', billing => { billing.p95Ms = null; }],
+    ]) {
+      const sample = structuredClone(correct);
+      change(sample.endurance.billingWorkload);
+      const { exit, result } = await check(sample);
+      t.diagnostic(JSON.stringify({ label, exit, accepted: result.accepted, failures: result.failures }));
+      billingFailures.push({ exit, failures: result.failures });
+    }
+    assert.deepEqual(billingFailures, Array.from({ length: 4 }, () => ({ exit: 2, failures: ['BILLING_JOBS'] })));
+    const reportFailures = [];
+    for (const [label, change] of [
+      ['report exports missing page', { detailPages: 2879 }],
+      ['report exports understated rows', { reconciledRows: 156959 }],
+      ['report exports wrong Wh and öre', { reconciledEnergyWh: 524_980_799, reconciledCostExcludingVatMinor: 27_082_081 }],
+      ['report exports omit latency evidence', { p95Ms: null }],
+    ]) {
+      const sample = structuredClone(correct);
+      Object.assign(sample.endurance.reportWorkload, change);
+      const { exit, result } = await check(sample);
+      t.diagnostic(JSON.stringify({ label, exit, accepted: result.accepted, failures: result.failures }));
+      reportFailures.push({ exit, failures: result.failures });
+    }
+    assert.deepEqual(reportFailures, Array.from({ length: 4 }, () => ({ exit: 2, failures: ['REPORTS'] })));
+    const cdrFailures = [];
+    for (const [label, report, scenario, change] of [
+      ['operator CDR short by one Wh', correct, 'concentrated', { currentWh: 8_308_079 }],
+      ['operator CDR wrong historical cost', correct, 'concentrated', { historyCostExcludingVatMinor: 463_681 }],
+      ['operator CDR missing company', distributed, 'distributed', { accounts: 11 }],
+      ['operator CDR missing conflict rejection', correct, 'concentrated', { rejected: 4_319 }],
+    ]) {
+      const sample = structuredClone(report);
+      Object.assign(sample.endurance.operatorCdrWorkload, change);
+      const { exit, result } = await check(sample, {}, scenario);
+      t.diagnostic(JSON.stringify({ label, exit, accepted: result.accepted, failures: result.failures }));
+      cdrFailures.push({ exit, failures: result.failures });
+    }
+    assert.deepEqual(cdrFailures, Array.from({ length: 4 }, () => ({ exit: 2, failures: ['OPERATOR_CDR'] })));
+    const storageFailures = [];
+    for (const [label, change] of [
+      ['missing free-space measurement', ({ storage }) => { delete storage.minimumObservedMiB; }],
+      ['free space below hard reserve', ({ storage }) => { storage.minimumObservedMiB = 511; }],
+      ['preflight says fit despite shortfall', ({ storagePlan }) => { storagePlan.availableMiB = 10_000; }],
+      ['threshold does not include largest observed drop', ({ storage }) => { storage.stopThresholdMiB = 512; }],
+    ]) {
+      const report = structuredClone(correct);
+      change(report.endurance);
+      const { exit, result } = await check(report);
+      t.diagnostic(JSON.stringify({ label, exit, accepted: result.accepted, failures: result.failures }));
+      storageFailures.push({ exit, failures: result.failures });
+    }
+    assert.deepEqual(storageFailures, Array.from({ length: 4 }, () => ({ exit: 2, failures: ['STORAGE_AND_READBACK'] })));
+    const missingLeaseTakeover = structuredClone(correct);
+    delete missingLeaseTakeover.endurance.planWorkload.leaseTakeover;
+    const repeatedAfterLostAck = structuredClone(correct);
+    repeatedAfterLostAck.endurance.planWorkload.lostAcknowledgement.attemptsAfterRestart = 2;
+    const incompletePlanReadback = structuredClone(distributed);
+    incompletePlanReadback.endurance.planWorkload.matchedCompanies = 11;
+    incompletePlanReadback.endurance.planWorkload.reconciledEnergyWh -= 1;
+    const planFailures = [];
+    for (const [label, report, scenario, failure] of [
+      ['missing lease takeover', missingLeaseTakeover, 'concentrated', 'PLAN_RECOVERY'],
+      ['double execution after lost acknowledgement', repeatedAfterLostAck, 'concentrated', 'PLAN_RECOVERY'],
+      ['one missing company and mismatched plan Wh', incompletePlanReadback, 'distributed', 'PLAN_COVERAGE'],
+    ]) {
+      const { exit, result } = await check(report, {}, scenario);
+      t.diagnostic(JSON.stringify({ label, exit, accepted: result.accepted, failures: result.failures }));
+      planFailures.push({ exit, failures: result.failures });
+    }
+    assert.deepEqual(planFailures, [{ exit: 2, failures: ['PLAN_RECOVERY'] },
+      { exit: 2, failures: ['PLAN_RECOVERY'] }, { exit: 2, failures: ['PLAN_COVERAGE'] }]);
+    const wrongWh = structuredClone(correct);
+    wrongWh.telemetry.reconciliation.storedEnergyWh -= 1;
+    wrongWh.telemetry.reconciliation.expectedEnergyWh -= 1;
+    const missingShadow = structuredClone(correct);
+    missingShadow.telemetry.reconciliation.shadowRows -= 1;
+    const wrongTelemetry = [];
+    for (const [label, report] of [['matching but wrong Wh', wrongWh], ['one missing shadow', missingShadow]]) {
+      const { exit, result } = await check(report);
+      t.diagnostic(JSON.stringify({ label, exit, accepted: result.accepted, failures: result.failures }));
+      wrongTelemetry.push({ exit, failures: result.failures });
+    }
+    assert.deepEqual(wrongTelemetry, [{ exit: 2, failures: ['TELEMETRY_READBACK'] },
+      { exit: 2, failures: ['TELEMETRY_READBACK'] }]);
+    const accountedHttpDrop = structuredClone(correct);
+    const http = accountedHttpDrop.readSamples[0];
+    const peak = http.admissionByScheduledMinute.find(row => row.phase === 'peak');
+    for (const receipt of [peak, http.admissionByPhase.peak]) {
+      receipt.dropped += 1;
+      receipt.admitted -= 1;
+      receipt.finished -= 1;
+    }
+    http.admitted -= 1;
+    http.finished -= 1;
+    http.droppedByScheduledMinute[peak.minute] = 1;
+    for (const route of [http.routeSamples[0], http.routeSamplesByPhase.peak[0]]) {
+      route.dropped += 1;
+      route.statuses['200'] -= 1;
+      route.expectedOutcomes -= 1;
+      route.unexpectedOutcomes += 1;
+    }
+    const accountedResult = await check(accountedHttpDrop);
+    assert.equal(accountedResult.exit, 0);
+    assert.equal(accountedResult.result.droppedHttp, 1);
+    const shiftedRoute = structuredClone(correct);
+    const shiftedHttp = shiftedRoute.readSamples[0];
+    for (const [first, deep] of [shiftedHttp.routeSamples, shiftedHttp.routeSamplesByPhase.peak]) {
+      for (const [route, delta] of [[first, 1_000], [deep, -1_000]]) {
+        route.attempts += delta;
+        route.expectedOutcomes += delta;
+        route.statuses['200'] += delta;
+      }
+    }
+    const wrongDropRoute = structuredClone(accountedHttpDrop);
+    const [first, deep] = wrongDropRoute.readSamples[0].routeSamples;
+    for (const [route, delta] of [[first, -1], [deep, 1]]) {
+      route.dropped += delta;
+      route.unexpectedOutcomes += delta;
+      route.expectedOutcomes -= delta;
+      route.statuses['200'] -= delta;
+    }
+    const invalidRoutes = [
+      ['1,000 deep page requests replaced', shiftedRoute, 'HTTP_ROUTE_SCHEDULE'],
+      ['drop reported on a different route in the total', wrongDropRoute, 'HTTP_ROUTE_RECONCILIATION'],
+    ];
+    const routeResults = [];
+    for (const [label, report] of invalidRoutes) {
+      const { exit, result } = await check(report);
+      t.diagnostic(JSON.stringify({ label, exit, accepted: result.accepted, failures: result.failures }));
+      routeResults.push({ exit, failures: result.failures });
+    }
+    assert.deepEqual(routeResults, invalidRoutes.map(([, , failure]) => ({ exit: 2, failures: [failure] })));
+    const conflictingHttpMinute = structuredClone(correct);
+    const droppedHttpMinute = conflictingHttpMinute.readSamples[0].admissionByScheduledMinute.find(row => row.phase === 'peak');
+    droppedHttpMinute.dropped = 37;
+    droppedHttpMinute.admitted -= 37;
+    droppedHttpMinute.finished -= 37;
+    const repeatedHttpMinute = structuredClone(correct);
+    repeatedHttpMinute.readSamples[0].admissionByScheduledMinute[0] = repeatedHttpMinute.readSamples[0].admissionByScheduledMinute[1];
+    const missingHttpMinutes = structuredClone(correct);
+    delete missingHttpMinutes.readSamples[0].admissionByScheduledMinute;
+    const forgedHttpDropMap = structuredClone(accountedHttpDrop);
+    forgedHttpDropMap.readSamples[0].droppedByScheduledMinute = {};
+    for (const [label, report] of [
+      ['37 drops concealed by totals', conflictingHttpMinute], ['duplicate HTTP minute', repeatedHttpMinute],
+      ['missing HTTP minutes', missingHttpMinutes], ['missing drop in HTTP map', forgedHttpDropMap],
+    ]) {
+      const { exit, result } = await check(report);
+      t.diagnostic(JSON.stringify({ label, exit, accepted: result.accepted, failures: result.failures }));
+      assert.equal(exit, 2);
+      assert.deepEqual(result.failures, ['HTTP_ADMISSION']);
+    }
+    const copied = await check(correct, {}, 'distributed');
+    assert.equal(copied.exit, 2);
+    assert.deepEqual(copied.result.failures, ['CANDIDATE_SCOPE', 'FLEET_TENANTS']);
+    const relabeled = await check({ ...correct, scenario: 'distributed' }, {}, 'distributed');
+    assert.equal(relabeled.exit, 2);
+    assert.deepEqual(relabeled.result.failures, ['FLEET_TENANTS']);
     const wrongSource = structuredClone(correct);
     wrongSource.telemetry.samples[0].committedBySource.normal_observation += 1;
     wrongSource.telemetry.samples[0].committedBySource.reconnect_observation -= 1;
+    const droppedObservations = structuredClone(correct);
+    droppedObservations.telemetry.samples[0].dropped = 37;
+    const failedWrites = structuredClone(correct);
+    failedWrites.telemetry.samples[0].failures = { TELEMETRY_WRITE_ERROR: 1 };
+    const missingFinished = structuredClone(correct);
+    delete missingFinished.telemetry.samples[0].finished;
+    const wrongPhaseAdmission = structuredClone(correct);
+    wrongPhaseAdmission.telemetry.samples[0].admissionByPhase.peak.finished -= 1;
+    const conflictingMinute = structuredClone(correct);
+    const minute = conflictingMinute.telemetry.samples[0].admissionByScheduledMinute.find(row => row.phase === 'peak');
+    minute.dropped = 37;
+    minute.admitted -= 37;
+    minute.finished -= 37;
+    const repeatedMinute = structuredClone(correct);
+    const repeatedWindows = repeatedMinute.telemetry.samples[0].admissionByScheduledMinute;
+    repeatedWindows[0] = repeatedWindows[1];
+    const duplicateSample = structuredClone(correct);
+    duplicateSample.telemetry.samples.push(duplicateSample.telemetry.samples[0]);
     const wrongHistory = structuredClone(correct);
     wrongHistory.telemetry.reconciliation.history.observations -= 1;
+    const missingWh = structuredClone(correct);
+    delete missingWh.telemetry.reconciliation.expectedEnergyWh;
+    delete missingWh.telemetry.reconciliation.storedEnergyWh;
+    const missingRoute = structuredClone(correct);
+    missingRoute.readSamples[0].routeSamplesByPhase.peak.pop();
+    const missingPhase = structuredClone(correct);
+    delete missingPhase.readSamples[0].routeSamplesByPhase.normal;
+    const missingPlanCounts = structuredClone(correct);
+    missingPlanCounts.endurance.planWorkload = { allIntervalsCompleted: true };
+    const inconsistentBilling = structuredClone(correct);
+    inconsistentBilling.endurance.billingWorkload.inbox.processed -= 1;
+    const twoCompleted = { cadenceSeconds: 43_200, planned: 2, attempted: 2, completed: 2 };
+    const twoPlans = structuredClone(correct);
+    Object.assign(twoPlans.endurance.planWorkload, { cadenceSeconds: 43_200, plannedIntervals: 2, submitted: 2, completed: 2 });
+    const twoReports = structuredClone(correct);
+    Object.assign(twoReports.endurance.reportWorkload, twoCompleted, { accepted: 2 });
+    const twoImports = structuredClone(correct);
+    Object.assign(twoImports.endurance.operatorCdrWorkload, twoCompleted);
+    const twoBillingJobs = structuredClone(correct);
+    Object.assign(twoBillingJobs.endurance.billingWorkload, twoCompleted, { accepted: 4, processed: 4,
+      failureStates: 2, paidStates: 2, replays: 2, inbox: { total: 4, processed: 4, invalid: 0 } });
+    const wrongPlanCadence = structuredClone(correct);
+    wrongPlanCadence.endurance.planWorkload.cadenceSeconds = 61;
+    const missingFleetTenants = structuredClone(correct);
+    delete missingFleetTenants.vehicleAccess;
+    const missingFingerprint = structuredClone(correct);
+    delete missingFingerprint.implementationSha256;
     for (const [report, status, failure] of [
       [wrongSource, {}, 'TELEMETRY_BY_SOURCE'], [wrongHistory, {}, 'TELEMETRY_HISTORY_TOTAL'],
+      [droppedObservations, {}, 'TELEMETRY_ADMISSION'], [failedWrites, {}, 'TELEMETRY_ADMISSION'],
+      [missingFinished, {}, 'TELEMETRY_ADMISSION'], [wrongPhaseAdmission, {}, 'TELEMETRY_ADMISSION'],
+      [conflictingMinute, {}, 'TELEMETRY_ADMISSION'], [repeatedMinute, {}, 'TELEMETRY_ADMISSION'],
+      [duplicateSample, {}, 'TELEMETRY_ADMISSION'],
+      [missingWh, {}, 'TELEMETRY_READBACK'], [missingRoute, {}, 'HTTP_THRESHOLDS'],
+      [missingPhase, {}, 'HTTP_THRESHOLDS'], [missingPlanCounts, {}, 'PLAN_JOBS'],
+      [inconsistentBilling, {}, 'BILLING_JOBS'],
+      [twoPlans, {}, 'PLAN_JOBS'], [twoReports, {}, 'REPORTS'], [twoImports, {}, 'OPERATOR_CDR'],
+      [twoBillingJobs, {}, 'BILLING_JOBS'], [wrongPlanCadence, {}, 'PLAN_JOBS'],
+      [{ ...correct, fixtureVehicles: 11_999 }, {}, 'CANDIDATE_SCOPE'],
+      [{ ...correct, revision: 'd'.repeat(40) }, {}, 'CANDIDATE_SCOPE'],
+      [missingFleetTenants, {}, 'FLEET_TENANTS'], [missingFingerprint, {}, 'IMPLEMENTATION_FINGERPRINT'],
+      [{ ...correct, implementationSha256: 'c'.repeat(64) }, {}, 'IMPLEMENTATION_FINGERPRINT'],
       [correct, { reportBytes: 1 }, 'FINAL_REPORT_INTEGRITY'],
       [correct, { elapsedSeconds: 86_399 }, 'FINAL_REPORT_INTEGRITY'],
     ]) {
@@ -77,6 +370,37 @@ test('full endurance readback verifies report completeness and actual telemetry 
       assert.equal(result.accepted, false);
       assert.deepEqual(result.failures, [failure]);
     }
+    for (const args of [[], ['quick', implementationSha256], ['concentrated', 'unverified']]) {
+      const child = spawnSync(process.execPath, [program, directory, revision, ...args], { encoding: 'utf8' });
+      assert.equal(child.status, 1);
+      assert.match(child.stderr, /Usage:/);
+    }
+    const invalidArtifact = () => spawnSync(process.execPath,
+      [program, directory, revision, 'concentrated', implementationSha256, ...requireDigest], { encoding: 'utf8' });
+    for (const status of ['{"status":', 'null']) {
+      await writeFile(join(directory, 'final.json'), status);
+      const badStatus = invalidArtifact();
+      assert.equal(badStatus.status, 2);
+      assert.equal(badStatus.stderr, '');
+      assert.deepEqual(JSON.parse(badStatus.stdout), { complete: false, accepted: false, reason: 'FINAL_STATUS_INVALID' });
+    }
+    await writeFile(join(directory, 'final.json'), JSON.stringify({ status: 'finished' }));
+    for (const report of ['{"phase":"endurance', 'null', Buffer.from([0xff])]) {
+      await writeFile(join(directory, 'native.jsonl'), report);
+      const badReport = invalidArtifact();
+      assert.equal(badReport.status, 2);
+      assert.equal(badReport.stderr, '');
+      assert.deepEqual(JSON.parse(badReport.stdout), { complete: true, accepted: false, reason: 'NATIVE_REPORT_INVALID' });
+    }
+    await rm(join(directory, 'native.jsonl'));
+    const missingReport = invalidArtifact();
+    assert.equal(missingReport.status, 2);
+    assert.equal(missingReport.stderr, '');
+    assert.deepEqual(JSON.parse(missingReport.stdout), { complete: true, accepted: false, reason: 'NATIVE_REPORT_UNAVAILABLE' });
+    await rm(join(directory, 'final.json'));
+    const pending = spawnSync(process.execPath, [program, directory, revision, 'concentrated', implementationSha256], { encoding: 'utf8' });
+    assert.equal(pending.status, 3);
+    assert.deepEqual(JSON.parse(pending.stdout), { complete: false, accepted: false, reason: 'FINAL_STATUS_UNAVAILABLE' });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

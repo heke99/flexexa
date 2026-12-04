@@ -1,11 +1,13 @@
 """Exercise the real grouped solver against a constructive, independent Wh oracle."""
 
 import argparse
+import base64
 from collections import defaultdict
 import hashlib
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 from time import perf_counter
@@ -81,6 +83,39 @@ def expected_maximum(site, tight):
     return upper
 
 
+def allocation_rows(result, caps, asset_sites):
+    encoding = result.get('allocation_encoding')
+    if encoding is None:
+        assert 'allocation_groups' not in result
+        for row in result['allocations']:
+            yield row['asset_id'], row['slot'], row['wh']
+        return
+
+    assert encoding == 'uint32le-base64-v1' and 'allocations' not in result
+    assert result['version'] == 'flexexa-fleet-site-packed-proposal-2026-11-22-v1'
+    groups = result['allocation_groups']
+    assert len(groups) == len(caps)
+    assert {group['site_id'] for group in groups} == set(caps)
+    seen_assets = set()
+    for group in groups:
+        site_id = group['site_id']
+        slots = len(caps[site_id])
+        assert type(group['slot_count']) is int and group['slot_count'] == slots
+        for asset in group['assets']:
+            asset_id = asset['asset_id']
+            assert asset_sites.get(asset_id) == site_id and asset_id not in seen_assets
+            seen_assets.add(asset_id)
+            advertised = asset['wh_by_slot']
+            encoded = base64.b64decode(advertised, validate=True)
+            assert len(encoded) == slots * 4
+            assert base64.b64encode(encoded).decode('ascii') == advertised
+            values = struct.unpack(f'<{slots}I', encoded)
+            assert any(values)
+            for quarter, wh in enumerate(values):
+                if wh:
+                    yield asset_id, quarter, wh
+
+
 def validate(problem, result, tight_site):
     asset_sites = {}
     asset_specs = {}
@@ -98,8 +133,7 @@ def validate(problem, result, tight_site):
     transfers = set()
     used = defaultdict(int)
     allocated = defaultdict(int)
-    for row in result['allocations']:
-        asset_id, quarter, wh = row['asset_id'], row['slot'], row['wh']
+    for asset_id, quarter, wh in allocation_rows(result, caps, asset_sites):
         spec = asset_specs[asset_id]
         assert (asset_id, quarter) not in transfers
         transfers.add((asset_id, quarter))
@@ -186,7 +220,8 @@ def main():
         wall = perf_counter() - start
         result = json.loads(run.stdout)
         evidence = validate(problem, result, tight_site)
-        allocation_hash = hashlib.sha256(json.dumps(result['allocations'], separators=(',', ':')).encode()).hexdigest()
+        payload = result.get('allocations', result.get('allocation_groups'))
+        allocation_hash = hashlib.sha256(json.dumps(payload, separators=(',', ':')).encode()).hexdigest()
         if scenario == 'concentrated':
             if replan:
                 assert allocation_hash != initial_allocations

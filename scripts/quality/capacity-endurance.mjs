@@ -63,6 +63,20 @@ export async function readEnduranceStoragePlan(samplePath, budgetPath, scratchDi
   return projectEnduranceStorage(JSON.parse(sample), disk.bsize * disk.bavail, JSON.parse(budget));
 }
 
+export function verifiesEnduranceStorage(endurance, projectedRows) {
+  const { storagePlan: plan, storage, startingFreeMiB, readbackError } = endurance ?? {};
+  return plan?.fitsStorageBudget === true && !readbackError
+    && [startingFreeMiB, plan.availableMiB, plan.minimumRequiredMiB, plan.projectedRelationMiB, plan.nonTelemetryMiB]
+      .every(nonnegativeInteger)
+    && plan.projectedRows === projectedRows && plan.projectedRelationMiB > 0 && plan.nonTelemetryMiB > 0
+    && plan.guardReserveMiB === minimumFreeMiB
+    && plan.minimumRequiredMiB === plan.projectedRelationMiB + plan.nonTelemetryMiB + plan.guardReserveMiB
+    && plan.availableMiB >= plan.minimumRequiredMiB && plan.shortfallMiB === 0
+    && storage?.stopReason === null && storage.minimumFreeMiB === minimumFreeMiB
+    && nonnegativeInteger(storage.minimumObservedMiB) && storage.minimumObservedMiB > minimumFreeMiB
+    && nonnegativeInteger(storage.largestDropMiB) && storage.stopThresholdMiB === minimumFreeMiB + storage.largestDropMiB;
+}
+
 export async function enduranceStorageGuard(path, {
   filesystem = statfs, intervalMs = 15_000, observeAfterAbort = false,
 } = {}) {

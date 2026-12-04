@@ -1,16 +1,44 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import { capacityTimings } from './capacity-timings.mjs';
+import { profile } from './capacity-profile.mjs';
 
 const quarterMs = 900_000;
 const series = 'capacity-endurance-replan';
+const planVehicleLimit = 24;
+const vehicleDemandWh = position => 4_000 + position * 150;
+
+export function expectedEndurancePlanCoverage(intervals, fleetCompanies) {
+  const vehicles = Math.min(planVehicleLimit, profile.fixture.siteSizesPerCohort[0]);
+  const companyCount = Math.min(intervals, fleetCompanies);
+  const energyWh = (vehicleDemandWh(0) + vehicleDemandWh(vehicles - 1)) * vehicles / 2;
+  return { matchedCompanies: companyCount, superseded: intervals - companyCount,
+    reconciledVehiclePlans: intervals * vehicles, reconciledEnergyWh: intervals * energyWh };
+}
+
+export function verifiesEndurancePlanRecovery(plan, fleetCompanies) {
+  const { lostAcknowledgement: lost, leaseTakeover: lease } = plan;
+  const restrictedWorker = receipt => receipt.workerRole?.role === 'charging_worker' &&
+    receipt.workerRole.rls === true && receipt.workerRole.bypass === false && receipt.separateWorkerConnectionsMax === 1;
+  const durationMeasured = ms => Number.isFinite(ms) && ms >= 0;
+  return lost?.initialState === 'queued' && lost.claimedState === 'running' && lost.persistedState === 'completed'
+    && lost.firstWorkerExitSignal === 'SIGKILL' && lost.restartedWorkerOutcome === 'idle'
+    && lost.attemptsBefore === 0 && lost.attemptsAfterRestart === 1 && lost.seriesRows === 1
+    && lost.claimPreserved === true && lost.resultPreserved === true && restrictedWorker(lost)
+    && durationMeasured(lost.durableMs) && durationMeasured(lost.restartMs)
+    && lease?.initialState === 'queued' && lease.previousResult === null && lease.firstWorkerExitSignal === 'SIGKILL'
+    && lease.beforeExpiryOutcome === 'idle' && lease.leaseExpiry === 'synthetic_timestamp_for_one_fixture'
+    && lease.attemptsBeforeRecovery === 1 && lease.attemptsAfterRecovery === 2 && lease.replacementLease === true
+    && lease.workerAfterRecovery === 'idle' && lease.seriesRows === (fleetCompanies === 1 ? 2 : 1)
+    && restrictedWorker(lease) && durationMeasured(lease.recoveryMs);
+}
 
 function planningSites(vehicles, fixtures) {
   const sites = new Map();
   for (const vehicle of vehicles) {
     if (!sites.has(vehicle.tenantId)) sites.set(vehicle.tenantId, { id: vehicle.siteId, assets: [] });
     const site = sites.get(vehicle.tenantId);
-    if (vehicle.siteId === site.id && site.assets.length < 24) {
+    if (vehicle.siteId === site.id && site.assets.length < planVehicleLimit) {
       site.assets.push(fixtures.testVehicleIds.get(vehicle.vehicleId));
     }
   }
@@ -25,7 +53,7 @@ function submission(site, iteration) {
       slots: Array.from({ length: 96 }, (_, slot) => ({
         available_wh: 18_000, price_sek_per_kwh: ((slot + shift * 4) % 24 - 3) / 10,
       })),
-      assets: site.assets.map((id, position) => ({ id, required_wh: 4_000 + position * 150,
+      assets: site.assets.map((id, position) => ({ id, required_wh: vehicleDemandWh(position),
         max_wh_per_slot: 2_750, first_slot: position % 12, end_slot: 36 + position % 12 + shift,
         priority: position % 3 + 1, mode: 'smart' })),
     }] },
