@@ -10,6 +10,9 @@ const providerInvoice = 'in_CapacityFixture';
 const eventPrefix = 'evt_CapacityBilling_';
 const role = 'capacity_billing_ingress';
 
+export const expectedEnduranceBillingIngress = { role: 'charging_ingress', login: role, rls: true,
+  can_insert: true, can_read: false, can_change_subscription: false };
+
 export async function prepareEnduranceBilling({ pool, db, Database, postgresPool, Billing, webhooks, tenant }) {
   const destination = new URL(pool.options.connectionString);
   assert.ok(destination.protocol === 'postgres:' && destination.hostname === '127.0.0.1'
@@ -31,8 +34,7 @@ export async function prepareEnduranceBilling({ pool, db, Database, postgresPool
         has_table_privilege('charging_subscription.inbox','SELECT') AS can_read,
         has_table_privilege('charging_subscription.subscriptions','UPDATE') AS can_change_subscription
     `)).rows[0]);
-    assert.deepEqual(ingress, { role: 'charging_ingress', login: role, rls: true, can_insert: true,
-      can_read: false, can_change_subscription: false });
+    assert.deepEqual(ingress, expectedEnduranceBillingIngress);
     const product = randomUUID(), order = randomUUID(), subscription = randomUUID();
     const starts = Math.floor(Date.now() / 1_000) - 86_400;
     const initialEnds = starts + 2 * 86_400;

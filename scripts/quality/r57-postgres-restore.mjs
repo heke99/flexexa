@@ -7,10 +7,19 @@ import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { vehicleRows } from "./capacity-profile.mjs";
 
 const run = promisify(execFile);
-const [backendPath] = process.argv.slice(2);
-if (!backendPath) throw Error("Usage: node scripts/quality/r57-postgres-restore.mjs CHARGING_SUBSCRIPTION_CHECKOUT");
+const [backendPath, scenario = "baseline"] = process.argv.slice(2);
+if (!backendPath || !["baseline", "concentrated", "distributed"].includes(scenario)) {
+  throw Error("Usage: node scripts/quality/r57-postgres-restore.mjs CHARGING_SUBSCRIPTION_CHECKOUT [concentrated|distributed]");
+}
+const tenantByVehicle = scenario === "baseline"
+  ? Array.from({length: 12000}, (_, index) => String((index + 1) % 2))
+  : Array.from(vehicleRows(scenario), row => row.tenantId);
+const tenantIds = [...new Set(tenantByVehicle)];
+const scopedTenant = scenario === "baseline" ? "0" : tenantIds[0];
+const scopedVehicles = tenantByVehicle.filter(tenant => tenant === scopedTenant).length;
 const backend = resolve(backendPath);
 const require = createRequire(join(backend, "package.json"));
 const pg = require("pg");
@@ -43,8 +52,9 @@ const quarter = 15 * 60_000;
 let simulatedNow = Math.floor(Date.now() / quarter) * quarter;
 const provider = new SimulatedVehicleProvider({clock: () => simulatedNow});
 const metricMs = start => Math.round(performance.now() - start);
-const historyVehicles = 12000;
-const historySessions = 24000;
+const historyVehicles = tenantByVehicle.length;
+const historySessions = 2 * historyVehicles;
+assert.equal(historyVehicles, 12000);
 const runningClusters = [];
 const metrics = {};
 
@@ -122,13 +132,15 @@ async function seedHistory(connection) {
   await connection.query(`
     INSERT INTO charging_subscription.accounts(id,kind,name)
     SELECT md5('r57-fleet-'||company)::uuid,'business','R57 fixture '||company
-    FROM generate_series(0,1) AS company;
+    FROM unnest($1::text[]) AS company`, [tenantIds]);
+  await connection.query(`
+    INSERT INTO charging_subscription.vehicles(id,account_id,country,plate)
+    SELECT md5('r57-car-'||n)::uuid,md5('r57-fleet-'||company)::uuid,'SE','R57'||n
+    FROM unnest($1::text[]) WITH ORDINALITY AS fixture(company,n)`, [tenantByVehicle]);
+  await connection.query(`
     INSERT INTO charging_subscription.product_access(account_id,product_key,status,version,approved_by,reason)
     SELECT id,product,'active',1,md5('r57-history-approver')::uuid,'Isolated R57 fixture'
     FROM charging_subscription.accounts CROSS JOIN unnest(ARRAY['energy_optimization','external_api']) AS product;
-    INSERT INTO charging_subscription.vehicles(id,account_id,country,plate)
-    SELECT md5('r57-car-'||n)::uuid,md5('r57-fleet-'||(n%2))::uuid,'SE','R57'||n
-    FROM generate_series(1,12000) AS n;
     INSERT INTO charging_subscription.energy_vehicle_profiles
       (account_id,vehicle_id,provider_key,is_simulated,make,model,battery_kwh,efficiency,
        min_kw,max_kw,capabilities,target_percent,mode,available_from,departure_at,priority,settings_version)
@@ -159,12 +171,12 @@ async function verifyRls(connection) {
   try {
     await connection.query("SET LOCAL ROLE charging_api");
     await connection.query(`SELECT set_config('charging.role','owner',true),
-      set_config('charging.account',md5('r57-fleet-0')::uuid::text,true)`);
+      set_config('charging.account',md5('r57-fleet-'||$1)::uuid::text,true)`, [scopedTenant]);
     const {rows:[scope]} = await connection.query(`
       SELECT count(*)::int AS visible,
-             count(*) FILTER (WHERE account_id=md5('r57-fleet-1')::uuid)::int AS outside
-      FROM charging_subscription.energy_vehicle_profiles`);
-    assert.deepEqual(scope, {visible: 6000, outside: 0});
+             count(*) FILTER (WHERE account_id<>md5('r57-fleet-'||$1)::uuid)::int AS outside
+      FROM charging_subscription.energy_vehicle_profiles`, [scopedTenant]);
+    assert.deepEqual(scope, {visible: scopedVehicles, outside: 0});
     return scope;
   } finally {
     await connection.query("ROLLBACK");
@@ -356,7 +368,7 @@ try {
   const {stdout} = await launch("git", ["rev-parse", "HEAD"], {cwd: backend});
   const {stdout: status} = await launch("git", ["status", "--porcelain", "--",
     "database", "src", "scripts/migrate.mjs", "package.json", "package-lock.json", "workers/fleet-planner"], {cwd: backend});
-  console.log(JSON.stringify({case: "R57", result: "pass", backend_revision: stdout.trim(),
+  console.log(JSON.stringify({case: "R57", profile: scenario, fleet_tenants: tenantIds.length, result: "pass", backend_revision: stdout.trim(),
     clean_backend_runtime: status.length === 0, legacy_profiles: before.profiles, historic_sessions: before.sessions,
     migration_history_entries: journal.length, simulated_execute_attempts: executeAttempts,
     simulated_effects: provider.effects.size, restored_meter_wh: 1000, ...metrics}));

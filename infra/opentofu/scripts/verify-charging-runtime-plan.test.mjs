@@ -19,6 +19,15 @@ function fixture(){
 }
 const runtime=p=>p.planned_values.root_module.child_modules.at(-1).resources;
 test('exact isolated initial runtime accepted',()=>assert.equal(verifyRuntimePlan(fixture()).runtime_creates,18));
+test('FORTS-29 release admits only the reviewed ECR digest in both plan projections',()=>{
+ const expectedDigest=`sha256:${'a'.repeat(64)}`;
+ assert.throws(()=>verifyRuntimePlan(fixture(),{expectedDigest:`sha256:${'b'.repeat(64)}`}),/reviewed image digest/);
+ const p=fixture();
+ const task=p.resource_changes.find(r=>r.type==='aws_ecs_task_definition').change.after;
+ task.container_definitions=task.container_definitions.replace(expectedDigest,`sha256:${'b'.repeat(64)}`);
+ assert.throws(()=>verifyRuntimePlan(p,{expectedDigest}),/reviewed image digest/);
+ assert.equal(verifyRuntimePlan(fixture(),{expectedDigest}).runtime_creates,18);
+});
 test('extra or missing runtime resource rejected',()=>{const p=fixture();runtime(p).pop();assert.throws(()=>verifyRuntimePlan(p));});
 test('replacement and update rejected',()=>{for(const actions of [['update'],['delete','create']]){const p=fixture();p.resource_changes.at(-1).change.actions=actions;assert.throws(()=>verifyRuntimePlan(p));}});
 test('unbounded IAM role rejected',()=>{const p=fixture();runtime(p).find(r=>r.type==='aws_iam_role').values.permissions_boundary='other';assert.throws(()=>verifyRuntimePlan(p));});

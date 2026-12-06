@@ -26,6 +26,7 @@ jobs:
         with:
           node-version: '24.20.0'
       - name: Check current protected main and exact verified source before AWS credentials
+        id: reviewed
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node infra/opentofu/scripts/verify-charging-release-source.mjs
@@ -65,13 +66,18 @@ jobs:
         working-directory: infra/opentofu/environments/dev
         run: tofu untaint 'module.charging_api[0].aws_ecs_task_definition.api'
       - name: Verify issued certificate and immutable published image
-        working-directory: infra/opentofu/environments/dev
+        id: image
+        env:
+          REVIEWED_SOURCE: ${{ steps.reviewed.outputs.source_sha }}
         run: |
           test "$(aws acm describe-certificate --certificate-arn arn:aws:acm:eu-north-1:938095765653:certificate/4bba5691-0345-4941-bb65-14572415bce9 --query 'Certificate.Status' --output text)" = ISSUED
-          digest=$(aws ecr describe-images --repository-name flexexa/dev/api --image-ids imageTag=charging-6c39394b78de49b0b987c6ed4550f2f15f6a303b --query 'imageDetails[0].imageDigest' --output text)
-          grep -F "api@$digest" charging-api.auto.tfvars
+          digest=$(aws ecr describe-images --repository-name flexexa/dev/api --image-ids "imageTag=charging-$REVIEWED_SOURCE" --query 'imageDetails[0].imageDigest' --output text)
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
       - name: Plan and enforce initial isolated runtime with unchanged foundation
         working-directory: infra/opentofu/environments/dev
+        env:
+          CHARGING_RELEASE_DIGEST: ${{ steps.image.outputs.digest }}
         run: |
           tofu plan -input=false -no-color -out=charging-runtime.tfplan
           tofu show -json charging-runtime.tfplan > /tmp/charging-runtime-plan.json
@@ -83,11 +89,22 @@ jobs:
         run: node infra/opentofu/scripts/verify-charging-release-source.mjs
       - name: Apply exact reviewed runtime plan
         working-directory: infra/opentofu/environments/dev
+        env:
+          CHARGING_RELEASE_DIGEST: ${{ steps.image.outputs.digest }}
         run: |
           tofu apply -input=false -no-color charging-runtime.tfplan
           tofu output -raw charging_api_load_balancer_dns > charging-api-load-balancer.txt
           aws ecs wait services-stable --cluster flexexa-dev --services flexexa-dev-charging-api
-          aws ecs describe-services --cluster flexexa-dev --services flexexa-dev-charging-api --query 'services[].{name:serviceName,running:runningCount,pending:pendingCount,desired:desiredCount,deployments:deployments}' > charging-api-service-readback.json
+          aws ecs describe-services --cluster flexexa-dev --services flexexa-dev-charging-api --query 'services[].{name:serviceName,status:status,running:runningCount,pending:pendingCount,desired:desiredCount,taskDefinition:taskDefinition,deployments:deployments}' --output json > charging-api-service-readback.json
+          task=$(jq -er '
+            select(length == 1) | .[0] |
+            select(.name == "flexexa-dev-charging-api" and .status == "ACTIVE" and .running == 1 and .desired == 1 and .pending == 0) |
+            select((.deployments | length) == 1 and .deployments[0].status == "PRIMARY" and .deployments[0].rolloutState == "COMPLETED" and .deployments[0].taskDefinition == .taskDefinition) |
+            .taskDefinition | select(test("^arn:aws:ecs:eu-north-1:938095765653:task-definition/flexexa-dev-charging-api:[1-9][0-9]*$"))
+          ' charging-api-service-readback.json)
+          aws ecs describe-task-definition --task-definition "$task" --query 'taskDefinition.{arn:taskDefinitionArn,status:status,containers:containerDefinitions[].{name:name,image:image}}' --output json > charging-api-task-readback.json
+          image="938095765653.dkr.ecr.eu-north-1.amazonaws.com/flexexa/dev/api@$CHARGING_RELEASE_DIGEST"
+          jq -e --arg task "$task" --arg image "$image" '.arn == $task and .status == "ACTIVE" and .containers == [{name:"api",image:$image}]' charging-api-task-readback.json
       - name: Verify real HTTPS and anonymous denial through the healthy load balancer
         working-directory: infra/opentofu/environments/dev
         run: |
@@ -110,6 +127,7 @@ jobs:
             infra/opentofu/environments/dev/charging-runtime-plan.txt
             infra/opentofu/environments/dev/charging-api-load-balancer.txt
             infra/opentofu/environments/dev/charging-api-service-readback.json
+            infra/opentofu/environments/dev/charging-api-task-readback.json
             infra/opentofu/environments/dev/charging-api-health.json
             infra/opentofu/environments/dev/charging-api-http-readback.json
           if-no-files-found: warn
