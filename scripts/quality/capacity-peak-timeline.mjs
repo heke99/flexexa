@@ -8,6 +8,19 @@ const stages = new Set([
   'partner-vehicles:advisory-lock', 'rate:rate-limit',
 ]);
 const round = value => Number(value.toFixed(2));
+const telemetryConnectionErrors = new Map([
+  ['timeout exceeded when trying to connect', 'POOL_ACQUIRE_TIMEOUT'],
+  ['Connection terminated due to connection timeout', 'CONNECT_TIMEOUT'],
+  ['Connection terminated unexpectedly', 'CONNECTION_TERMINATED'],
+]);
+
+function telemetryTimelineFailure(error) {
+  const code = error?.code;
+  if (code === 'ETIMEDOUT' || code === 'ECONNRESET') return code;
+  if (typeof code === 'string' && /^[0-9A-Z]{5}$/u.test(code)) return `SQLSTATE_${code}`;
+  return telemetryConnectionErrors.get(error?.message) ?? 'UNCLASSIFIED';
+}
+
 const cpuStats = async () => {
   try {
     const raw = await readFile('/sys/fs/cgroup/cpu.stat', 'utf8');
@@ -52,13 +65,14 @@ export function capacityPeakTimeline(pool, telemetryPool, monitor) {
     }
   });
   let started, last, lastCpu, lastUtilization, lastCgroup, timer, inFlight;
-  let metrics, startedHttp, finishedHttp, maxLaunchLag, maxPending;
+  let metrics, startedHttp, finishedHttp, maxLaunchLag, maxPending, telemetryFailures;
   const reset = () => {
     metrics = new Map();
     startedHttp = 0;
     finishedHttp = new Map();
     maxLaunchLag = 0;
     maxPending = 0;
+    telemetryFailures = {};
   };
   const add = (map, key, elapsed) => {
     if (!map.has(key)) map.set(key, { calls: 0, maximum: 0, values: [] });
@@ -88,6 +102,7 @@ export function capacityPeakTimeline(pool, telemetryPool, monitor) {
       pools: { api: poolState(pool), telemetry: poolState(telemetryPool) },
       http: { arrivals: startedHttp, maxInFlightAtArrival: maxPending, maxLaunchLagMs: round(maxLaunchLag),
         finished: summarize(finishedHttp) },
+      telemetryFailures,
       stages: summarize(metrics),
     };
     last = now;
@@ -132,6 +147,10 @@ export function capacityPeakTimeline(pool, telemetryPool, monitor) {
       maxLaunchLag = Math.max(maxLaunchLag, lag);
     },
     finish(route, elapsed) { add(finishedHttp, route, elapsed); },
+    telemetryFailure(error) {
+      const cause = telemetryTimelineFailure(error);
+      telemetryFailures[cause] = (telemetryFailures[cause] ?? 0) + 1;
+    },
     async stop() {
       clearInterval(timer);
       await inFlight;
