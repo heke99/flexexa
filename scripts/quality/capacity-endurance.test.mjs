@@ -11,6 +11,7 @@ import { enduranceStorageGuard, projectEnduranceStorage } from './capacity-endur
 import { capacityIdentity } from './capacity-identity.mjs';
 import { httpSamplesMeetThresholds, measureMixedReads, mixedReadRouteContract, plannedMixedReadAttempts } from './capacity-mixed-routes.mjs';
 import { capacityTimings } from './capacity-timings.mjs';
+import { capacityPeakTimeline } from './capacity-peak-timeline.mjs';
 import { capacityAdmission } from './capacity-admission.mjs';
 import { capacityLoadSchedule, capacityTelemetrySchedule, enduranceReconnect, enduranceSegments } from './capacity-load-schedule.mjs';
 import { measureEndurancePlans } from './capacity-endurance-plans.mjs';
@@ -20,6 +21,25 @@ import { prepareEnduranceBilling } from './capacity-endurance-billing.mjs';
 import { prepareCapacityPlanWorkerRehearsals } from './capacity-plan-worker-rehearsal.mjs';
 
 const unpack = token => JSON.parse(Buffer.from(token.split('.')[1], 'base64url'));
+
+test('peak telemetry diagnostics distinguish pool and connection failures without reporting messages', async () => {
+  const pool = { totalCount: 0, idleCount: 0, waitingCount: 0 };
+  const timeline = capacityPeakTimeline(pool, pool, { query: async () => ({ rows: [] }) });
+  await timeline.start();
+  timeline.telemetryFailure(new Error('timeout exceeded when trying to connect'));
+  timeline.telemetryFailure(new Error('timeout exceeded when trying to connect'));
+  timeline.telemetryFailure(new Error('Connection terminated due to connection timeout'));
+  timeline.telemetryFailure(new Error('Connection terminated unexpectedly'));
+  timeline.telemetryFailure({ code: '57014' });
+  timeline.telemetryFailure({ code: 'ECONNRESET' });
+  timeline.telemetryFailure({ message: 'postgres://fixture:example@localhost/app', code: 'opaque-error' });
+  const windows = await timeline.stop();
+  assert.deepEqual(windows[0].telemetryFailures, {
+    POOL_ACQUIRE_TIMEOUT: 2, CONNECT_TIMEOUT: 1, CONNECTION_TERMINATED: 1,
+    SQLSTATE_57014: 1, ECONNRESET: 1, UNCLASSIFIED: 1,
+  });
+  assert.doesNotMatch(JSON.stringify(windows), /fixture:example|opaque-error/u);
+});
 
 test('full endurance readback verifies HTTP and telemetry admission independently of aggregate receipts', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'capacity-readback-'));

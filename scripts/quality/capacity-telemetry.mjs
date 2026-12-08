@@ -172,7 +172,7 @@ export function telemetryFixture({ EnergyService, storeEnergyShadow, simulatedEn
   }
 
   async function measure(kind, duration,
-    { bounded = false, signal, schedule, started = performance.now(), startedAt = Date.now() } = {}) {
+    { bounded = false, signal, schedule, timeline, started = performance.now(), startedAt = Date.now() } = {}) {
     const events = schedule ? mixedEvents(schedule) : scheduledEvents(kind, duration);
     const timings = capacityTimings(bounded);
     const active = new Set();
@@ -215,6 +215,7 @@ export function telemetryFixture({ EnergyService, storeEnergyShadow, simulatedEn
       }).catch(error => {
         const code = error.code ?? 'TELEMETRY_WRITE_ERROR';
         failures[code] = (failures[code] ?? 0) + 1;
+        timeline?.telemetryFailure(error);
       }).finally(() => {
         window.finished += 1;
         active.delete(operation);
