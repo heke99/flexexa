@@ -52,9 +52,10 @@ async function databaseWaits(monitor) {
   return rows;
 }
 
-export function capacityPeakTimeline(pool, telemetryPool, monitor) {
+export function capacityPeakTimeline(pool, telemetryPool, monitor, { durationSeconds = 600 } = {}) {
   const eventLoop = monitorEventLoopDelay({ resolution: 10 });
   const sampleLimit = 2_048;
+  const maximumWindows = durationSeconds + 30;
   const windows = [];
   let gcCalls = 0, gcTotal = 0, gcMax = 0;
   const observer = new PerformanceObserver(list => {
@@ -65,7 +66,7 @@ export function capacityPeakTimeline(pool, telemetryPool, monitor) {
     }
   });
   let started, last, lastCpu, lastUtilization, lastCgroup, timer, inFlight;
-  let metrics, startedHttp, finishedHttp, maxLaunchLag, maxPending, telemetryFailures;
+  let metrics, startedHttp, finishedHttp, maxLaunchLag, maxPending, telemetryFailures, authRejections;
   const reset = () => {
     metrics = new Map();
     startedHttp = 0;
@@ -73,6 +74,7 @@ export function capacityPeakTimeline(pool, telemetryPool, monitor) {
     maxLaunchLag = 0;
     maxPending = 0;
     telemetryFailures = {};
+    authRejections = {};
   };
   const add = (map, key, elapsed) => {
     if (!map.has(key)) map.set(key, { calls: 0, maximum: 0, values: [] });
@@ -103,6 +105,7 @@ export function capacityPeakTimeline(pool, telemetryPool, monitor) {
       http: { arrivals: startedHttp, maxInFlightAtArrival: maxPending, maxLaunchLagMs: round(maxLaunchLag),
         finished: summarize(finishedHttp) },
       telemetryFailures,
+      authRejections,
       stages: summarize(metrics),
     };
     last = now;
@@ -111,7 +114,7 @@ export function capacityPeakTimeline(pool, telemetryPool, monitor) {
     eventLoop.reset();
     gcCalls = gcTotal = gcMax = 0;
     reset();
-    if (windows.length >= 630) return;
+    if (windows.length >= maximumWindows) return;
     windows.push(window);
     // The final row may be shorter than one second and still captures drained requests.
     inFlight = Promise.allSettled([cpuStats(), ...(final ? [] : [databaseWaits(monitor)])]).then(([cgroup, waits]) => {
@@ -150,6 +153,10 @@ export function capacityPeakTimeline(pool, telemetryPool, monitor) {
     telemetryFailure(error) {
       const cause = telemetryTimelineFailure(error);
       telemetryFailures[cause] = (telemetryFailures[cause] ?? 0) + 1;
+    },
+    authRejected(cause) {
+      if (started === undefined) return;
+      authRejections[cause] = (authRejections[cause] ?? 0) + 1;
     },
     async stop() {
       clearInterval(timer);

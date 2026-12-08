@@ -67,9 +67,9 @@ assert.ok(!values['metered-observations'] || values.telemetry, '--metered-observ
 assert.ok(!values['mixed-routes'] || !values['legacy-list'], '--mixed-routes requires paginated routes');
 assert.ok(!values['roaming-cost-routes'] || values['mixed-routes'], '--roaming-cost-routes requires --mixed-routes');
 assert.ok(!values['split-pools'] || values.telemetry, '--split-pools requires --telemetry');
-assert.ok(!values['profile-timeline'] || (values['profile-http'] && values.phase === 'peak'
+assert.ok(!values['profile-timeline'] || (values['profile-http'] && ['peak', 'endurance'].includes(values.phase)
   && values['split-pools'] && values['mixed-routes']),
-  '--profile-timeline requires --profile-http --phase peak --split-pools --mixed-routes');
+  '--profile-timeline requires --profile-http, peak or short endurance, --split-pools and --mixed-routes');
 const splitPoolConnections = 10;
 const apiPoolConnections = Number(values['api-pool-connections'] ?? '6');
 assert.ok(values['api-pool-connections'] === undefined || values['split-pools'],
@@ -90,6 +90,8 @@ assert.ok(Number.isInteger(peakSeconds) && peakSeconds >= 1 && peakSeconds <= pr
 const hasPhase = name => values.phase === 'all' || values.phase === name;
 const endurance = values.phase === 'endurance';
 const enduranceSeconds = Number(values['endurance-seconds']);
+assert.ok(!values['profile-timeline'] || !endurance || enduranceSeconds <= 900,
+  'Endurance timeline retains at most 900 scheduled seconds of samples');
 const endurancePlanInterval = values['endurance-plan-interval-seconds'] === undefined
   ? null : Number(values['endurance-plan-interval-seconds']);
 const enduranceReportInterval = values['endurance-report-interval-seconds'] === undefined
@@ -350,8 +352,10 @@ async function seed(pool, fixture, issueCredential) {
   return { owners, control, subscriptionOnly, driver, subscription, loadActors, testVehicleIds, roamingBillers, reportActors, ...controls };
 }
 
-function authenticationFixture() {
-  const identity = capacityIdentity({ issuer, lifetimeSeconds: tokenLifetime, renew: endurance });
+function authenticationFixture(timeline) {
+  const identity = capacityIdentity({
+    issuer, lifetimeSeconds: tokenLifetime, renew: endurance, onRejected: timeline?.authRejected,
+  });
   const auth = new SupabaseAuth({
     url: 'https://capacity-auth.invalid',
     publishableKey: 'capacity-fixture',
@@ -603,13 +607,15 @@ async function scenario(cluster, name) {
   try {
     const databaseVersion = (await pool.query('SHOW server_version')).rows[0].server_version;
     for (const migration of migrations) await pool.query(await readFile(join(checkout, 'database', migration), 'utf8'));
-    const timeline = monitor && capacityPeakTimeline(pool, telemetryPool, monitor);
+    const timeline = monitor && capacityPeakTimeline(pool, telemetryPool, monitor, {
+      durationSeconds: endurance ? enduranceSeconds : profile.load.peak.durationSeconds,
+    });
     const probe = values['profile-http'] ? capacityHttpProbe(pool, telemetryPool, timeline) : null;
     const db = new Database(probe?.pool ?? pool);
     const telemetryDb = telemetryPool ? new Database(probe?.telemetryPool ?? telemetryPool) : db;
     const service = new Service(db);
     const vehicles = [...vehicleRows(name)];
-    const { auth, credential, stats } = authenticationFixture();
+    const { auth, credential, stats } = authenticationFixture(timeline);
     const fixtures = await seed(pool, vehicles, credential);
     const mixed = partnerModule ? await seedMixedRoutes(pool, db, fixtures, { issuer, issueCredential: credential }) : null;
     if (roamingModules) mixed.roamingCosts = await seedRoamingCosts(db, fixtures.owners, roamingModules,
@@ -706,9 +712,10 @@ async function scenario(cluster, name) {
         })) };
       const httpSchedule = mixedEndurance ? capacityLoadSchedule(enduranceLoad, 'apiRequestsPerSecond') : undefined;
       const telemetrySchedule = mixedEndurance || reconnectLoad ? capacityTelemetrySchedule(enduranceLoad, reconnectLoad) : undefined;
-      const options = { bounded: true, signal: guard.signal, started: performance.now(), startedAt: Date.now() };
       try {
         let result;
+        await timeline?.start();
+        const options = { bounded: true, signal: guard.signal, started: performance.now(), startedAt: Date.now(), timeline };
         probe?.start();
         try {
           result = await Promise.allSettled([
@@ -738,6 +745,7 @@ async function scenario(cluster, name) {
           ]);
         } finally {
           profiles.endurance = probe?.stop();
+          if (timeline) profiles.endurance.timeline = await timeline.stop();
         }
         for (const completed of result) if (completed.status === 'rejected') throw completed.reason;
         const [httpLoad, telemetryLoad, planWorkload, reportWorkload, operatorCdrWorkload, billingWorkload] = result.map(completed => completed.value);

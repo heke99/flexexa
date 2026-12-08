@@ -489,7 +489,11 @@ test('a report with valid totals and altered frozen row provenance fails the end
 
 test('endurance credentials renew while preserving authentication time, OAuth and the durable session', () => {
   let epochMs = 10_000;
-  const identity = capacityIdentity({ issuer: 'https://capacity.test', lifetimeSeconds: 5, renew: true, clock: () => epochMs });
+  const rejections = [];
+  const identity = capacityIdentity({
+    issuer: 'https://capacity.test', lifetimeSeconds: 5, renew: true, clock: () => epochMs,
+    onRejected: reason => rejections.push(reason),
+  });
   const credential = identity.credential('subject', { oauthClientId: 'registered-client' });
   const first = credential();
   epochMs = 14_000;
@@ -502,11 +506,13 @@ test('endurance credentials renew while preserving authentication time, OAuth an
   assert.equal(unpack(second).iat, 14);
   epochMs = 15_000;
   assert.equal(identity.user(first), null);
+  assert.equal(identity.user('unknown'), null);
   for (let iteration = 0; iteration < 1_000; iteration += 1) {
     epochMs += 4_000;
     assert.equal(identity.user(credential()).id, 'subject');
   }
   assert.deepEqual(identity.stats(), { sessions: 1, renewals: 1_001, registeredTestTokens: 2 });
+  assert.deepEqual(rejections, ['EXPIRED_FIXTURE_TOKEN', 'UNKNOWN_FIXTURE_TOKEN']);
 });
 
 test('bounded and exact latency recorders retain counts and report their known percentile range', () => {

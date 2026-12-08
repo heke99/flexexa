@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-export function capacityIdentity({ issuer, clock = Date.now, lifetimeSeconds = 3_600, renew = false }) {
+export function capacityIdentity({ issuer, clock = Date.now, lifetimeSeconds = 3_600, renew = false, onRejected }) {
   const tokens = new Map();
   let sessions = 0;
   let renewals = 0;
@@ -40,7 +40,9 @@ export function capacityIdentity({ issuer, clock = Date.now, lifetimeSeconds = 3
     },
     user(token) {
       const entry = tokens.get(token);
-      return entry && nowSeconds() < entry.expires ? entry.user : null;
+      if (entry && nowSeconds() < entry.expires) return entry.user;
+      onRejected?.(entry ? 'EXPIRED_FIXTURE_TOKEN' : 'UNKNOWN_FIXTURE_TOKEN');
+      return null;
     },
     stats() { return { sessions, renewals, registeredTestTokens: tokens.size }; },
   };
