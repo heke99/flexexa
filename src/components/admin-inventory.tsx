@@ -19,13 +19,13 @@ export function AdminInventory() {
  const mfa = (body: object, signal: AbortSignal) => fetch("/api/admin/session/mfa", {
   method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body), cache:"no-store", signal,
  });
- async function run(action: (signal: AbortSignal) => Promise<void>) {
+ async function run(action: (signal: AbortSignal) => Promise<void>, { keepPage = false } = {}) {
   if (pending.current) return;
   const request = new AbortController();
   pending.current = request;
   setBusy(true);
   setMessage("");
-  setInventory(null);
+  if (!keepPage) setInventory(null);
   try { await action(request.signal); }
   catch {
    if (!request.signal.aborted) setMessage("Laddinventeringen kunde inte hämtas. Försök igen.");
@@ -70,10 +70,11 @@ export function AdminInventory() {
   await run(async signal => {
    const status = await load(signal, cursor);
    if (status === 200 || signal.aborted) return;
+   if (status === 401 || status === 403) setInventory(null);
    if (status === 401) setMessage("Verifiera åtkomsten igen för att öppna laddinventeringen.");
    else if (status === 403) setMessage("Du saknar åtkomst till laddinventeringen.");
    else setMessage("Laddinventeringen kunde inte hämtas. Försök igen.");
-  });
+  }, { keepPage: true });
  }
 
  async function confirm(event: FormEvent<HTMLFormElement>) {

@@ -398,15 +398,29 @@ async function verifyInventory() {
               const nextPage = page.getByRole('button',{name:'Nästa sida'});
               await nextPage.waitFor();
               assert.equal(await page.locator('table tbody tr').count(),1000);
+              let failedPageUrl;
+              await page.route(/\/api\/admin\/charging-inventory\?cursor=/, async route => {
+                failedPageUrl = route.request().url();
+                await route.fulfill({status:503, json:{error:'INVENTORY_UNAVAILABLE'}});
+              }, {times:1});
               await nextPage.click();
+              await page.getByText('Laddinventeringen kunde inte hämtas. Försök igen.').waitFor();
+              assert.equal(await page.locator('table tbody tr').count(),1000);
+              assert.ok(failedPageUrl);
+              const retryResponse = page.waitForResponse(result=>result.url()===failedPageUrl);
+              await nextPage.click();
+              assert.equal((await retryResponse).status(),200);
               await page.getByRole('cell',{name:response.companies.at(-1).label,exact:true}).waitFor();
               assert.equal(await page.locator('table tbody tr').count(),1);
               assert.equal(await nextPage.count(),0);
-              await admin.query("delete from public.tenants where name like 'Browser pagination fixture %'");
-              await admin.query("update public.platform_memberships set status='suspended' where id=$1",[member]);
               await show.click();
+              await nextPage.waitFor();
+              await admin.query("update public.platform_memberships set status='suspended' where id=$1",[member]);
+              await nextPage.click();
               await page.getByText('Du saknar åtkomst till laddinventeringen.').waitFor();
               assert.equal(await page.locator('table tbody tr').count(),0);
+              assert.equal(await nextPage.count(),0);
+              await admin.query("delete from public.tenants where name like 'Browser pagination fixture %'");
               const logoutResponse = page.waitForResponse(result =>
                 result.url()===browserOrigin+'/api/admin/session' && result.request().method()==='DELETE');
               await page.getByRole('button',{name:'Logga ut'}).click();
@@ -419,8 +433,8 @@ async function verifyInventory() {
               await context.close();
             }
           }
-          assert.deepEqual(await counts(),{receipts:9,events:9});
-          console.log('Verified desktop and mobile Chromium admin password login, inventory, wrong code, revoked role and logout.');
+          assert.deepEqual(await counts(),{receipts:11,events:11});
+          console.log('Verified desktop and mobile Chromium admin login, inventory pagination retry, wrong code, revoked role and logout.');
         } finally {
           await browser.close();
         }
