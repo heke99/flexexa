@@ -6,7 +6,8 @@ import { percentile } from './capacity-timings.mjs';
 const stages = new Set([
   'api-pool:pool-wait', 'telemetry-pool:pool-wait', 'api-pool:connection-hold',
   'telemetry-pool:connection-hold', 'vehicle-search-page:vehicle-search-query',
-  'partner-vehicles:advisory-lock', 'rate:rate-limit',
+  'partner-vehicles:advisory-lock', 'partner-vehicles:pool-wait',
+  'partner-vehicles:identity-lock-exclusive', 'partner-vehicles:identity-lock-shared', 'rate:rate-limit',
 ]);
 const round = value => Number(value.toFixed(2));
 const telemetryConnectionErrors = new Map([
