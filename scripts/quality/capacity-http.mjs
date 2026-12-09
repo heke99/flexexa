@@ -638,6 +638,7 @@ async function scenario(cluster, name) {
     }
     listener = server({ service, auth, fleetPlanningEnabled: true, energy: telemetry?.energy, partnerEnergy,
       paymentWebhook: billingFixture ? (body, signature) => billingFixture.billing.receive(body, signature) : undefined });
+    timeline?.observeAuth(listener, auth);
     const port = await bindLoopback(listener);
     const origin = `http://127.0.0.1:${port}`;
     const request = createRequest(origin);
