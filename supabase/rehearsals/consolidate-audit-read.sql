@@ -7,10 +7,21 @@ DECLARE
   tenant_filter constant text := $filter$((scope_type = 'tenant'::text) AND private.flexexa_has_permission(tenant_id, 'audit.read'::text))$filter$;
   platform_filter constant text := $filter$((scope_type = 'platform'::text) AND private.flexexa_current_policy_admin())$filter$;
   merged_filter constant text := format('(%s OR %s)', tenant_filter, platform_filter);
+  optimized_tenant_filter constant text := $filter$((scope_type = 'tenant'::text) AND (tenant_id IN ( SELECT private.flexexa_audit_readable_tenants() AS flexexa_audit_readable_tenants)))$filter$;
+  optimized_filter constant text := format('(%s OR %s)', optimized_tenant_filter, platform_filter);
+  lookup_body constant text := $readable$
+    SELECT membership.tenant_id
+    FROM (
+      SELECT DISTINCT m.tenant_id
+      FROM public.memberships AS m
+      WHERE m.user_id = auth.uid()
+    ) AS membership
+    WHERE private.flexexa_has_permission(membership.tenant_id, 'audit.read')
+  $readable$;
   actual jsonb;
   expected jsonb;
 BEGIN
-  IF operation IS NULL OR operation NOT IN ('apply', 'revert') THEN
+  IF operation IS NULL OR operation NOT IN ('apply', 'revert', 'optimize-tenant', 'revert-tenant-optimization') THEN
     RAISE EXCEPTION 'Unknown Flexexa audit-read policy action';
   END IF;
   PERFORM set_config('lock_timeout', '3s', true);
@@ -64,7 +75,11 @@ BEGIN
 
   expected := jsonb_build_object('audit_events_authorized_read', jsonb_build_array(
     'PERMISSIVE', ARRAY['authenticated'], 'SELECT',
-    CASE WHEN operation = 'apply' THEN tenant_filter ELSE merged_filter END, NULL::text
+    CASE operation
+      WHEN 'apply' THEN tenant_filter
+      WHEN 'revert-tenant-optimization' THEN optimized_filter
+      ELSE merged_filter
+    END, NULL::text
   ));
   IF operation = 'apply' THEN
     expected := expected || jsonb_build_object('platform_audit_read',
@@ -78,13 +93,42 @@ BEGIN
     RAISE EXCEPTION 'Unexpected Flexexa audit-read policy definitions';
   END IF;
 
-  IF operation = 'apply' THEN
-    EXECUTE format('ALTER POLICY audit_events_authorized_read ON public.audit_events USING (%s)', merged_filter);
-    DROP POLICY platform_audit_read ON public.audit_events;
-  ELSE
-    EXECUTE format('ALTER POLICY audit_events_authorized_read ON public.audit_events USING (%s)', tenant_filter);
-    EXECUTE format('CREATE POLICY platform_audit_read ON public.audit_events FOR SELECT TO authenticated USING (%s)', platform_filter);
+  IF operation = 'optimize-tenant' THEN
+    IF to_regprocedure('private.flexexa_audit_readable_tenants()') IS NOT NULL THEN
+      RAISE EXCEPTION 'Flexexa audit tenant lookup already exists';
+    END IF;
+    EXECUTE format(
+      'CREATE FUNCTION private.flexexa_audit_readable_tenants() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '''' AS %L',
+      lookup_body);
+    ALTER FUNCTION private.flexexa_audit_readable_tenants() OWNER TO postgres;
+    REVOKE ALL ON FUNCTION private.flexexa_audit_readable_tenants() FROM PUBLIC, anon, authenticated, service_role;
+    GRANT EXECUTE ON FUNCTION private.flexexa_audit_readable_tenants() TO authenticated;
   END IF;
+
+  IF operation IN ('optimize-tenant', 'revert-tenant-optimization') AND NOT EXISTS (
+    SELECT FROM pg_proc p
+    WHERE p.oid = to_regprocedure('private.flexexa_audit_readable_tenants()')
+      AND p.prosrc = lookup_body AND p.provolatile = 's' AND p.prosecdef
+      AND p.proretset AND p.prorettype = 'uuid'::regtype
+      AND p.proconfig = ARRAY['search_path=""'] AND pg_get_userbyid(p.proowner) = 'postgres'
+      AND p.proacl @> '{postgres=X/postgres,authenticated=X/postgres}'::aclitem[] AND cardinality(p.proacl) = 2
+  ) THEN
+    RAISE EXCEPTION 'Unexpected Flexexa audit tenant lookup';
+  END IF;
+
+  CASE operation
+    WHEN 'apply' THEN
+      EXECUTE format('ALTER POLICY audit_events_authorized_read ON public.audit_events USING (%s)', merged_filter);
+      DROP POLICY platform_audit_read ON public.audit_events;
+    WHEN 'revert' THEN
+      EXECUTE format('ALTER POLICY audit_events_authorized_read ON public.audit_events USING (%s)', tenant_filter);
+      EXECUTE format('CREATE POLICY platform_audit_read ON public.audit_events FOR SELECT TO authenticated USING (%s)', platform_filter);
+    WHEN 'optimize-tenant' THEN
+      EXECUTE format('ALTER POLICY audit_events_authorized_read ON public.audit_events USING (%s)', optimized_filter);
+    WHEN 'revert-tenant-optimization' THEN
+      EXECUTE format('ALTER POLICY audit_events_authorized_read ON public.audit_events USING (%s)', merged_filter);
+      DROP FUNCTION private.flexexa_audit_readable_tenants();
+  END CASE;
   PERFORM set_config('search_path', original_search_path, true);
   PERFORM set_config('lock_timeout', original_lock_timeout, true);
 END
