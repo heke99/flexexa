@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { setImmediate as yieldLoop, setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,6 +41,57 @@ test('peak telemetry diagnostics distinguish pool and connection failures withou
     SQLSTATE_57014: 1, ECONNRESET: 1, UNCLASSIFIED: 1,
   });
   assert.doesNotMatch(JSON.stringify(windows), /fixture:example|opaque-error/u);
+});
+
+test('timeline attributes separate 401 responses to the Auth check that failed', async () => {
+  const pool = { totalCount: 0, idleCount: 0, waitingCount: 0 };
+  const timeline = capacityPeakTimeline(pool, pool, { query: async () => ({ rows: [] }) });
+  const auth = {
+    async verify(credential) {
+      await yieldLoop();
+      if (credential === 'valid') return;
+      throw Object.assign(new Error('private-fixture-detail'), {
+        status: credential === 'unavailable' ? 503 : 401,
+      });
+    },
+  };
+  const listener = createServer(async (request, response) => {
+    try {
+      await auth.verify(request.headers.authorization);
+      if (request.headers['x-flexexa-partner-authorization']) {
+        await auth.verify(request.headers['x-flexexa-partner-authorization']);
+      }
+      response.writeHead(200).end();
+    } catch (error) {
+      response.writeHead(error.status).end();
+    }
+  });
+  timeline.observeAuth(listener, auth);
+  listener.listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  await timeline.start();
+  let windows;
+  try {
+    const origin = 'http://127.0.0.1:' + listener.address().port;
+    const outcomes = await Promise.all([
+      fetch(origin, { headers: { authorization: 'expired', 'x-flexexa-partner-authorization': 'valid' } }),
+      fetch(origin, { headers: { authorization: 'valid', 'x-flexexa-partner-authorization': 'expired' } }),
+      fetch(origin, { headers: { authorization: 'unavailable' } }),
+      fetch(origin, { headers: { authorization: 'valid' } }),
+    ]);
+    assert.deepEqual(outcomes.map(outcome => outcome.status), [401, 401, 503, 200]);
+  } finally {
+    windows = await timeline.stop();
+    await new Promise(resolve => listener.close(resolve));
+  }
+  const failures = {};
+  for (const window of windows) {
+    for (const [check, count] of Object.entries(window.authVerificationFailures)) {
+      failures[check] = (failures[check] ?? 0) + count;
+    }
+  }
+  assert.deepEqual(failures, { authorization: 1, partnerProof: 1 });
+  assert.doesNotMatch(JSON.stringify(windows), /private-fixture-detail|expired/u);
 });
 
 test('full endurance readback verifies HTTP and telemetry admission independently of aggregate receipts', async t => {
@@ -489,7 +542,11 @@ test('a report with valid totals and altered frozen row provenance fails the end
 
 test('endurance credentials renew while preserving authentication time, OAuth and the durable session', () => {
   let epochMs = 10_000;
-  const identity = capacityIdentity({ issuer: 'https://capacity.test', lifetimeSeconds: 5, renew: true, clock: () => epochMs });
+  const rejections = [];
+  const identity = capacityIdentity({
+    issuer: 'https://capacity.test', lifetimeSeconds: 5, renew: true, clock: () => epochMs,
+    onRejected: reason => rejections.push(reason),
+  });
   const credential = identity.credential('subject', { oauthClientId: 'registered-client' });
   const first = credential();
   epochMs = 14_000;
@@ -502,11 +559,13 @@ test('endurance credentials renew while preserving authentication time, OAuth an
   assert.equal(unpack(second).iat, 14);
   epochMs = 15_000;
   assert.equal(identity.user(first), null);
+  assert.equal(identity.user('unknown'), null);
   for (let iteration = 0; iteration < 1_000; iteration += 1) {
     epochMs += 4_000;
     assert.equal(identity.user(credential()).id, 'subject');
   }
   assert.deepEqual(identity.stats(), { sessions: 1, renewals: 1_001, registeredTestTokens: 2 });
+  assert.deepEqual(rejections, ['EXPIRED_FIXTURE_TOKEN', 'UNKNOWN_FIXTURE_TOKEN']);
 });
 
 test('bounded and exact latency recorders retain counts and report their known percentile range', () => {

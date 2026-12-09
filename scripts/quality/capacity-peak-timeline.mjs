@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFile } from 'node:fs/promises';
 import { monitorEventLoopDelay, performance, PerformanceObserver } from 'node:perf_hooks';
 import { percentile } from './capacity-timings.mjs';
@@ -52,10 +53,12 @@ async function databaseWaits(monitor) {
   return rows;
 }
 
-export function capacityPeakTimeline(pool, telemetryPool, monitor) {
+export function capacityPeakTimeline(pool, telemetryPool, monitor, { durationSeconds = 600 } = {}) {
   const eventLoop = monitorEventLoopDelay({ resolution: 10 });
   const sampleLimit = 2_048;
+  const maximumWindows = durationSeconds + 30;
   const windows = [];
+  const requestAuth = new AsyncLocalStorage();
   let gcCalls = 0, gcTotal = 0, gcMax = 0;
   const observer = new PerformanceObserver(list => {
     for (const { duration } of list.getEntries()) {
@@ -65,7 +68,7 @@ export function capacityPeakTimeline(pool, telemetryPool, monitor) {
     }
   });
   let started, last, lastCpu, lastUtilization, lastCgroup, timer, inFlight;
-  let metrics, startedHttp, finishedHttp, maxLaunchLag, maxPending, telemetryFailures;
+  let metrics, startedHttp, finishedHttp, maxLaunchLag, maxPending, telemetryFailures, authRejections, authVerificationFailures;
   const reset = () => {
     metrics = new Map();
     startedHttp = 0;
@@ -73,6 +76,8 @@ export function capacityPeakTimeline(pool, telemetryPool, monitor) {
     maxLaunchLag = 0;
     maxPending = 0;
     telemetryFailures = {};
+    authRejections = {};
+    authVerificationFailures = {};
   };
   const add = (map, key, elapsed) => {
     if (!map.has(key)) map.set(key, { calls: 0, maximum: 0, values: [] });
@@ -103,6 +108,8 @@ export function capacityPeakTimeline(pool, telemetryPool, monitor) {
       http: { arrivals: startedHttp, maxInFlightAtArrival: maxPending, maxLaunchLagMs: round(maxLaunchLag),
         finished: summarize(finishedHttp) },
       telemetryFailures,
+      authRejections,
+      authVerificationFailures,
       stages: summarize(metrics),
     };
     last = now;
@@ -111,7 +118,7 @@ export function capacityPeakTimeline(pool, telemetryPool, monitor) {
     eventLoop.reset();
     gcCalls = gcTotal = gcMax = 0;
     reset();
-    if (windows.length >= 630) return;
+    if (windows.length >= maximumWindows) return;
     windows.push(window);
     // The final row may be shorter than one second and still captures drained requests.
     inFlight = Promise.allSettled([cpuStats(), ...(final ? [] : [databaseWaits(monitor)])]).then(([cgroup, waits]) => {
@@ -150,6 +157,32 @@ export function capacityPeakTimeline(pool, telemetryPool, monitor) {
     telemetryFailure(error) {
       const cause = telemetryTimelineFailure(error);
       telemetryFailures[cause] = (telemetryFailures[cause] ?? 0) + 1;
+    },
+    authRejected(cause) {
+      if (started === undefined) return;
+      authRejections[cause] = (authRejections[cause] ?? 0) + 1;
+    },
+    observeAuth(listener, auth) {
+      const [handleRequest] = listener.listeners('request');
+      listener.removeListener('request', handleRequest);
+      listener.on('request', (request, response) => {
+        requestAuth.run({ verified: 0 }, () => handleRequest.call(listener, request, response));
+      });
+      const verify = auth.verify.bind(auth);
+      auth.verify = async token => {
+        const request = requestAuth.getStore();
+        // The partner route verifies the Authorization bearer first, then the
+        // partner proof after the quota check. Other routes verify only once.
+        const check = request && (++request.verified === 1 ? 'authorization' : 'partnerProof');
+        try {
+          return await verify(token);
+        } catch (error) {
+          if (started !== undefined && check && error?.status === 401) {
+            authVerificationFailures[check] = (authVerificationFailures[check] ?? 0) + 1;
+          }
+          throw error;
+        }
+      };
     },
     async stop() {
       clearInterval(timer);

@@ -422,6 +422,8 @@ Fordonssökningens SQL-rundturer låg på 46,09–60,24 ms p95 i samtliga prov. 
 
 `--profile-timeline` kompletterar `--profile-http` för blandad topp med separata pooler. Varje tidsfönster redovisar väntande anslutningar vid provögonblicket, väntetider och innehavstid för poolerna, HTTP-ankomster och avslut per rutt, fördröjning från schema, Node-processens CPU, händelseslinga och GC. När `cpu.stat` finns visas förändringar i Linux-cgroupens CPU-räknare. En separat lokal PostgreSQL-anslutning läser grupperade väntklasser i `pg_stat_activity` ungefär en gång per sekund. Den visar ett ögonblicksurval och kör utanför lastens 6+4 anslutningar. Inga SQL-parametrar eller användaruppgifter ingår i rapporten. HTTP-rader omfattar samtliga avslut, även förväntade nekanden. Tidsvärden knyts till tidsfönstret där operationen slutfördes.
 
+Samma diagnostik kan aktiveras med `--phase endurance` för körningar upp till 900 sekunder. Lägg till `--profile-http --profile-timeline` till det ordinarie kortprovets kommando och läs `profiling.endurance.timeline`. Tidslinjen räknar förfrågningar som fixturens Auth-server avvisar på grund av känd tokenutgång eller okänd token. Den räknar även HTTP 401 från den första Auth-kontrollen och från kontrollen av partnerbeviset efter kvotkontrollen. Fälten innehåller bara antal per fast felklass eller kontroll. Last, kögränser och acceptanskrav hämtas från samma profiler som för ordinarie prov. Den extra mätningen är ett separat diagnostiskt prov.
+
 ```bash
 node scripts/quality/capacity-http.mjs \
   --charging /path/to/charging-subscription --python /path/to/python --scratch-dir /path/to/scratch \
