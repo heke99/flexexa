@@ -2,7 +2,11 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-type Inventory = { companies: { tenant_id: string; label: string; asset_count: number }[]; has_more: boolean };
+type Inventory = {
+ companies: { tenant_id: string; label: string; asset_count: number }[];
+ has_more: boolean;
+ next_cursor?: string | null;
+};
 
 export function AdminInventory() {
  const [challenge,setChallenge] = useState("");
@@ -15,13 +19,13 @@ export function AdminInventory() {
  const mfa = (body: object, signal: AbortSignal) => fetch("/api/admin/session/mfa", {
   method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body), cache:"no-store", signal,
  });
- async function run(action: (signal: AbortSignal) => Promise<void>) {
+ async function run(action: (signal: AbortSignal) => Promise<void>, { keepPage = false } = {}) {
   if (pending.current) return;
   const request = new AbortController();
   pending.current = request;
   setBusy(true);
   setMessage("");
-  setInventory(null);
+  if (!keepPage) setInventory(null);
   try { await action(request.signal); }
   catch {
    if (!request.signal.aborted) setMessage("Laddinventeringen kunde inte hämtas. Försök igen.");
@@ -33,8 +37,9 @@ export function AdminInventory() {
   }
  }
 
- async function load(signal: AbortSignal) {
-  const response = await fetch("/api/admin/charging-inventory",{ cache:"no-store", signal });
+ async function load(signal: AbortSignal, cursor?: string) {
+  const query = cursor ? `?${new URLSearchParams({ cursor })}` : "";
+  const response = await fetch(`/api/admin/charging-inventory${query}`, { cache:"no-store", signal });
   if (!response.ok) return response.status;
   const data: Inventory = await response.json();
   if (signal.aborted) return 0;
@@ -59,6 +64,17 @@ export function AdminInventory() {
   } else {
    setMessage("Åtkomsten kunde inte verifieras. Logga in igen och försök på nytt.");
   }
+ }
+
+ async function nextPage(cursor: string) {
+  await run(async signal => {
+   const status = await load(signal, cursor);
+   if (status === 200 || signal.aborted) return;
+   if (status === 401 || status === 403) setInventory(null);
+   if (status === 401) setMessage("Verifiera åtkomsten igen för att öppna laddinventeringen.");
+   else if (status === 403) setMessage("Du saknar åtkomst till laddinventeringen.");
+   else setMessage("Laddinventeringen kunde inte hämtas. Försök igen.");
+  }, { keepPage: true });
  }
 
  async function confirm(event: FormEvent<HTMLFormElement>) {
@@ -106,7 +122,9 @@ export function AdminInventory() {
     <thead><tr><th>Företag</th><th>Laddresurser</th></tr></thead>
     <tbody>{inventory.companies.map(row=><tr key={row.tenant_id}><td>{row.label}</td><td>{row.asset_count}</td></tr>)}</tbody>
    </table></div> : <p>Det finns inga företag att visa.</p>}
-   {inventory.has_more && <p>Fler företag finns i registret.</p>}
+   {inventory.next_cursor ? <button className="button" disabled={busy}
+    onClick={() => { if (inventory.next_cursor) void nextPage(inventory.next_cursor); }}>Nästa sida</button>
+    : inventory.has_more && <p>Fler företag finns i registret.</p>}
   </>}
  </section>;
 }

@@ -22,7 +22,10 @@ if (useGoTrue && (!process.env.FLEXEXA_GOTRUE_BINARY || verifyBrowser || process
 const requireBackend = createRequire(join(resolve(backend), 'package.json'));
 const { default: EmbeddedPostgres } = await import(requireBackend.resolve('embedded-postgres'));
 const { Pool } = requireBackend('pg');
-const migration = await readFile(new URL('../../supabase/migrations/20261126104000_verified_platform_charging_inventory.sql', import.meta.url), 'utf8');
+const migrations = await Promise.all([
+  '20261126104000_verified_platform_charging_inventory.sql',
+  '20261209161500_page_platform_charging_inventory.sql',
+].map(name => readFile(new URL('../../supabase/migrations/' + name, import.meta.url), 'utf8')));
 const scratch = await mkdtemp(join(tmpdir(), 'platform-inventory-'));
 const socket = createServer().listen(0, '127.0.0.1');
 await once(socket, 'listening');
@@ -87,7 +90,7 @@ try {
     grant execute on function public.flexexa_platform_charging_inventory(uuid) to service_role;
     grant execute on function public.flexexa_charging_inventory(uuid) to authenticated;
   `);
-  await admin.query(migration);
+  for (const migration of migrations) await admin.query(migration);
   if (gotrue) await verifyWithGoTrue(gotrue, admin, { staggeredExpiry });
   else await verifyInventory();
 } finally {
@@ -118,14 +121,15 @@ async function verifyInventory() {
   await admin.query(`insert into public.assets select gen_random_uuid(), tenant_id, kind
     from (values ($1::uuid,'ev'),($1::uuid,'evse'),($1::uuid,'meter'),($2::uuid,'ev'),($3::uuid,'evse')) a(tenant_id,kind)`, [tenantA, tenantB, hiddenTenant]);
 
-  const operation = (connectionRole, { actorId = actor, sessionId = session, pin = secret, correlation = randomUUID() } = {}) =>
-    execute(connectionRole, pin, actorId, sessionId, correlation);
+  const operation = (connectionRole, { actorId = actor, sessionId = session, pin = secret, correlation = randomUUID(), cursor } = {}) =>
+    execute(connectionRole, pin, actorId, sessionId, correlation, ...(cursor === undefined ? [] : [cursor, true]));
   async function execute(connectionRole, ...args) {
     const c = await admin.connect();
     try {
       await c.query('begin');
       await c.query(`set local role ${connectionRole}`);
-      const { rows: [row] } = await c.query('select public.flexexa_platform_charging_inventory_for_actor($1,$2,$3,$4) as result', args);
+      const parameters = args.length === 4 ? '$1,$2,$3,$4' : '$1,$2,$3,$4,$5,$6';
+      const { rows: [row] } = await c.query(`select public.flexexa_platform_charging_inventory_for_actor(${parameters}) as result`, args);
       await c.query('commit');
       return row.result;
     } finally {
@@ -137,8 +141,11 @@ async function verifyInventory() {
     (select count(*)::int from public.audit_events) as events`)).rows[0];
   await assert.rejects(operation('anon'), { code:'42501' });
   await assert.rejects(operation('authenticated'), { code:'42501' });
+  await assert.rejects(operation('anon', {cursor:tenantA}), { code:'42501' });
+  await assert.rejects(operation('authenticated', {cursor:tenantA}), { code:'42501' });
   for (const input of [{pin:'incorrect'}, {sessionId:lowSession}, {sessionId:foreignSession}, {actorId:other,sessionId:foreignSession}]) {
     await assert.rejects(operation('service_role', input), { code:'42501' });
+    await assert.rejects(operation('service_role', {...input,cursor:tenantA}), { code:'42501' });
   }
   assert.deepEqual(await counts(), { receipts:0, events:0 });
   const correlation = randomUUID();
@@ -251,8 +258,9 @@ async function verifyInventory() {
       }
       if (incoming.url === '/rest/v1/rpc/flexexa_platform_charging_inventory_for_actor' &&
         incoming.headers.authorization === 'Bearer ' + serviceKey) {
-        const { p_secret:pin, p_actor:actorId, p_session:sessionId, p_correlation:correlation } = JSON.parse(body.toString('utf8'));
-        try { return json(200, await operation('service_role', { pin,actorId,sessionId,correlation })); }
+        const { p_secret:pin, p_actor:actorId, p_session:sessionId, p_correlation:correlation, p_after:cursor, p_page } = JSON.parse(body.toString('utf8'));
+        assert.equal(p_page,true);
+        try { return json(200, await operation('service_role', { pin,actorId,sessionId,correlation,cursor })); }
         catch (error) { return json(error.code === '42501' ? 403 : 500, { error:'fixture-denial' }); }
       }
       return json(404, {});
@@ -290,7 +298,7 @@ async function verifyInventory() {
       assert.equal(allowed.headers.get('cache-control'),'private, no-store');
       assert.ok(allowed.headers.get('vary')?.split(',').some(value=>value.trim().toLowerCase()==='authorization'));
       const result = await allowed.json();
-      assert.deepEqual(result, { ...response, generated_at:result.generated_at });
+      assert.deepEqual(result, { ...response, generated_at:result.generated_at, next_cursor:null });
       assert.deepEqual(await counts(),{ receipts:2,events:2 });
       await admin.query("update auth.sessions set aal='aal1' where id=$1",[session]);
       const primary = 'flexexa_admin=' + token('aal1').slice(7);
@@ -383,10 +391,36 @@ async function verifyInventory() {
               const signedCookie = (await context.cookies()).find(item=>item.name==='flexexa_admin_inventory');
               assert.ok(signedCookie?.httpOnly && signedCookie.secure && signedCookie.sameSite==='Strict');
               assert.equal(signedCookie.path,'/api/admin');
-              await admin.query("update public.platform_memberships set status='suspended' where id=$1",[member]);
+              await admin.query(`insert into public.tenants(id,name,status)
+                select ('00000000-0000-4000-8000-' || lpad(slot::text,12,'0'))::uuid,
+                  'Browser pagination fixture ' || slot, 'active' from generate_series(1,999) as slots(slot)`);
               await show.click();
+              const nextPage = page.getByRole('button',{name:'Nästa sida'});
+              await nextPage.waitFor();
+              assert.equal(await page.locator('table tbody tr').count(),1000);
+              let failedPageUrl;
+              await page.route(/\/api\/admin\/charging-inventory\?cursor=/, async route => {
+                failedPageUrl = route.request().url();
+                await route.fulfill({status:503, json:{error:'INVENTORY_UNAVAILABLE'}});
+              }, {times:1});
+              await nextPage.click();
+              await page.getByText('Laddinventeringen kunde inte hämtas. Försök igen.').waitFor();
+              assert.equal(await page.locator('table tbody tr').count(),1000);
+              assert.ok(failedPageUrl);
+              const retryResponse = page.waitForResponse(result=>result.url()===failedPageUrl);
+              await nextPage.click();
+              assert.equal((await retryResponse).status(),200);
+              await page.getByRole('cell',{name:response.companies.at(-1).label,exact:true}).waitFor();
+              assert.equal(await page.locator('table tbody tr').count(),1);
+              assert.equal(await nextPage.count(),0);
+              await show.click();
+              await nextPage.waitFor();
+              await admin.query("update public.platform_memberships set status='suspended' where id=$1",[member]);
+              await nextPage.click();
               await page.getByText('Du saknar åtkomst till laddinventeringen.').waitFor();
               assert.equal(await page.locator('table tbody tr').count(),0);
+              assert.equal(await nextPage.count(),0);
+              await admin.query("delete from public.tenants where name like 'Browser pagination fixture %'");
               const logoutResponse = page.waitForResponse(result =>
                 result.url()===browserOrigin+'/api/admin/session' && result.request().method()==='DELETE');
               await page.getByRole('button',{name:'Logga ut'}).click();
@@ -399,8 +433,8 @@ async function verifyInventory() {
               await context.close();
             }
           }
-          assert.deepEqual(await counts(),{receipts:5,events:5});
-          console.log('Verified desktop and mobile Chromium admin password login, inventory, wrong code, revoked role and logout.');
+          assert.deepEqual(await counts(),{receipts:11,events:11});
+          console.log('Verified desktop and mobile Chromium admin login, inventory pagination retry, wrong code, revoked role and logout.');
         } finally {
           await browser.close();
         }

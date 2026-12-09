@@ -46,8 +46,11 @@ export async function handleApplications(request: Request) {
   const testClaim = input.action === "claim_test_email";
   if (testClaim && (Object.keys(input.data).length !== 1 || typeof input.data.email !== "string" ||
    !testRecipientPattern.test(input.data.email))) return error("INVALID_INPUT", 400);
-  if (inventory && (Object.keys(input.data).length !== 1 ||
-   typeof input.data.correlation_id !== "string" || !actorPattern.test(input.data.correlation_id))) return error("INVALID_INPUT", 400);
+  if (inventory && (Object.keys(input.data).some(key => key !== "correlation_id" && key !== "cursor") ||
+   typeof input.data.correlation_id !== "string" || !actorPattern.test(input.data.correlation_id) ||
+   ("cursor" in input.data && (typeof input.data.cursor !== "string" || !actorPattern.test(input.data.cursor))))) {
+   return error("INVALID_INPUT", 400);
+  }
   let actor: string | undefined;
   let session: string | null = null;
   if (admin) {
@@ -76,7 +79,8 @@ export async function handleApplications(request: Request) {
 
   const rpc = inventory ? "flexexa_platform_charging_inventory_for_actor" : admin ? "flexexa_applications_admin"
    : testClaim ? "flexexa_claim_application_test_email" : "flexexa_applications";
-  const args = inventory ? { p_secret: input.secret, p_actor: actor, p_session: session, p_correlation: input.data.correlation_id }
+  const args = inventory ? { p_secret: input.secret, p_actor: actor, p_session: session,
+   p_correlation: input.data.correlation_id, p_after: input.data.cursor ?? null, p_page: true }
    : testClaim ? { p_secret: input.secret, p_email: input.data.email }
    : { p_action: input.action, p_secret: input.secret, p_data: input.data, ...(admin && { p_actor: actor }) };
   const result = await fetch(url + "/rest/v1/rpc/" + rpc, {
