@@ -130,7 +130,13 @@ test('platform inventory binds the verified AAL2 bearer to a specific actor and 
  ]);
  assert.equal(calls.at(-2).headers.Authorization,token());
  assert.equal(calls.at(-1).headers.Authorization,'Bearer '+service);
- assert.deepEqual(JSON.parse(calls.at(-1).body),{p_secret:secret,p_actor:actor,p_session:session,p_correlation:correlation});
+ const pageArgs = {p_secret:secret,p_actor:actor,p_session:session,p_correlation:correlation,p_after:null,p_page:true};
+ assert.deepEqual(JSON.parse(calls.at(-1).body),pageArgs);
+ const callsBeforeInvalid = calls.length;
+ assert.equal((await run(token(),{correlation_id:correlation,cursor:'invalid'})).status,400);
+ assert.equal(calls.length,callsBeforeInvalid);
+ assert.equal((await run(token(),{correlation_id:correlation,cursor:session})).status,200);
+ assert.deepEqual(JSON.parse(calls.at(-1).body),{...pageArgs,p_after:session});
  dbStatus = 403;
  const denied = await run(token());
  assert.equal(denied.status,403);

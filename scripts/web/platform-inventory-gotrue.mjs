@@ -97,8 +97,8 @@ export async function startGoTrue(binary, { admin, password, port, jwtLifetime =
           await connection.query('begin');
           await connection.query('set local role service_role');
           const { rows: [row] } = await connection.query(
-            'select public.flexexa_platform_charging_inventory_for_actor($1,$2,$3,$4) as result',
-            [input.p_secret, input.p_actor, input.p_session, input.p_correlation]);
+            'select public.flexexa_platform_charging_inventory_for_actor($1,$2,$3,$4,$5,$6) as result',
+            [input.p_secret, input.p_actor, input.p_session, input.p_correlation, input.p_after, input.p_page]);
           await connection.query('commit');
           return send(200, row.result);
         } catch (error) {
@@ -315,8 +315,38 @@ export async function verifyWithGoTrue({ origin, signingKey, settingsSecret, cha
     assert.deepEqual(counts, { receipts: 1, events: 1 });
     console.log('Verified Next admin step-up against real Auth: verified factor, live expiry, signed same-session AAL2 and two companies through real Edge and PostgreSQL gates.');
 
+    await admin.query(`insert into public.tenants(id,name,status)
+      select ('00000000-0000-4000-8000-' || lpad(slot::text,12,'0'))::uuid,
+        'Pagination fixture ' || slot, case when slot=1000 then 'inactive' else 'active' end
+      from generate_series(1,1000) as slots(slot)`);
+    const readPage = query => fetch(inventory + query, { headers: { Cookie: cookie } });
+    const first = await readPage('');
+    assert.equal(first.status,200);
+    const firstPage = await first.json();
+    assert.equal(firstPage.companies.length,1000);
+    assert.equal(firstPage.has_more,true);
+    assert.equal(firstPage.next_cursor,firstPage.companies.at(-1).tenant_id);
+    const second = await readPage('?cursor=' + firstPage.next_cursor);
+    assert.equal(second.status,200);
+    const secondPage = await second.json();
+    assert.equal(secondPage.companies.length,1);
+    assert.equal(secondPage.has_more,false);
+    assert.equal(secondPage.next_cursor,null);
+    const companies = [...firstPage.companies,...secondPage.companies];
+    const {rows:expectedCompanies} = await admin.query("select id as tenant_id from public.tenants where status='active' order by id");
+    assert.deepEqual(companies.map(row=>({tenant_id:row.tenant_id})),expectedCompanies);
+    assert.equal((await readPage('?cursor=invalid')).status,400);
+    assert.equal((await readPage('?cursor='+firstPage.next_cursor+'&cursor='+firstPage.next_cursor)).status,400);
+    assert.equal((await readPage('?status=inactive')).status,400);
+    const {rows:[paginationCounts]}=await admin.query(`select
+      (select count(*)::int from public.idempotency_records where actor_id=$1) as receipts,
+      (select count(*)::int from public.audit_events where actor_id=$1) as events`,[actor]);
+    assert.deepEqual(paginationCounts,{receipts:3,events:3});
+    console.log(JSON.stringify({firstPage:firstPage.companies.length,secondPage:secondPage.companies.length,
+      activeCompanies:companies.length,audits:paginationCounts.events}));
+
     await admin.query("update public.platform_memberships set status='suspended' where id=$1", [membership]);
-    assert.equal((await fetch(inventory, { headers: { Cookie: cookie } })).status, 403);
+    assert.equal((await readPage('?cursor='+firstPage.next_cursor)).status,403);
     await admin.query("update public.platform_memberships set status='active' where id=$1", [membership]);
     if (staggeredExpiry) {
       assert.ok(upgraded.exp >= fresh.exp + 4);
