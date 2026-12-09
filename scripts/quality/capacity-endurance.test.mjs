@@ -14,6 +14,7 @@ import { capacityIdentity } from './capacity-identity.mjs';
 import { httpSamplesMeetThresholds, measureMixedReads, mixedReadRouteContract, plannedMixedReadAttempts } from './capacity-mixed-routes.mjs';
 import { capacityTimings } from './capacity-timings.mjs';
 import { capacityPeakTimeline } from './capacity-peak-timeline.mjs';
+import { capacityHttpProbe } from './capacity-http-profile.mjs';
 import { capacityAdmission } from './capacity-admission.mjs';
 import { capacityLoadSchedule, capacityTelemetrySchedule, enduranceReconnect, enduranceSegments } from './capacity-load-schedule.mjs';
 import { measureEndurancePlans } from './capacity-endurance-plans.mjs';
@@ -23,6 +24,60 @@ import { prepareEnduranceBilling } from './capacity-endurance-billing.mjs';
 import { prepareCapacityPlanWorkerRehearsals } from './capacity-plan-worker-rehearsal.mjs';
 
 const unpack = token => JSON.parse(Buffer.from(token.split('.')[1], 'base64url'));
+
+test('timeline separates partner identity-lock queries from other advisory locks and pool waits', async () => {
+  const queries = [];
+  const client = {
+    async query(sql) { queries.push(sql); },
+    release() {},
+  };
+  const pool = { totalCount: 1, idleCount: 0, waitingCount: 0, async connect() { return client; } };
+  const timeline = capacityPeakTimeline(pool, pool, { query: async () => ({ rows: [] }) });
+  const probe = capacityHttpProbe(pool, pool, timeline);
+  const run = async work => {
+    const connection = await probe.pool.connect();
+    try { await work(connection); }
+    finally { connection.release(); }
+  };
+  const exclusive = 'SELECT pg_advisory_xact_lock(hashtextextended($1,0))';
+  const shared = 'SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))';
+  const unrelated = 'SELECT pg_advisory_xact_lock(hashtextextended($1,3))';
+  const argumentsFixture = ['private-test-identity'];
+  const partnerEnergy = {
+    async vehicles() {
+      await run(connection => connection.query(shared, argumentsFixture));
+      await run(async connection => {
+        await connection.query(exclusive, argumentsFixture);
+        await connection.query(unrelated, argumentsFixture);
+      });
+    },
+  };
+  const service = { async rate() {}, async page() {} };
+  const db = { async transaction(_role, work) { await run(work); } };
+  probe.wrap(service, db, partnerEnergy);
+  await timeline.start();
+  let windows;
+  try {
+    await db.transaction('worker', connection => connection.query(exclusive, argumentsFixture));
+    await partnerEnergy.vehicles();
+  } finally {
+    windows = await timeline.stop();
+  }
+  assert.deepEqual(queries, [exclusive, shared, exclusive, unrelated]);
+  const counts = {};
+  for (const window of windows) {
+    for (const [stage, sample] of Object.entries(window.stages)) {
+      if (stage.startsWith('partner-vehicles:')) counts[stage] = (counts[stage] ?? 0) + sample.calls;
+    }
+  }
+  assert.deepEqual(counts, {
+    'partner-vehicles:pool-wait': 2,
+    'partner-vehicles:advisory-lock': 3,
+    'partner-vehicles:identity-lock-exclusive': 1,
+    'partner-vehicles:identity-lock-shared': 1,
+  });
+  assert.doesNotMatch(JSON.stringify(windows), /private-test-identity|pg_advisory_xact_lock/u);
+});
 
 test('peak telemetry diagnostics distinguish pool and connection failures without reporting messages', async () => {
   const pool = { totalCount: 0, idleCount: 0, waitingCount: 0 };

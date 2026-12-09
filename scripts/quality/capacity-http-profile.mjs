@@ -2,6 +2,10 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 
 const sampleLimit = 4_096;
+const partnerIdentityLockQueries = new Map([
+  ['SELECT pg_advisory_xact_lock(hashtextextended($1,0))', 'identity-lock-exclusive'],
+  ['SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))', 'identity-lock-shared'],
+]);
 
 function queryType(sql) {
   if (sql.includes('energy_vehicle_shadows')) return 'shadow-write';
@@ -55,7 +59,7 @@ export function capacityHttpProbe(pool, telemetryPool, timeline) {
     }
   }
 
-  async function timed(group, name, run, aggregate) {
+  async function timed(group, name, run, aggregate, timelineStage) {
     const started = performance.now();
     try {
       return await run();
@@ -63,6 +67,7 @@ export function capacityHttpProbe(pool, telemetryPool, timeline) {
       const elapsed = performance.now() - started;
       capture(group, name, elapsed);
       if (aggregate) capture(aggregate, name, elapsed);
+      if (timelineStage) timeline.capture(group, timelineStage, elapsed);
     }
   }
 
@@ -73,7 +78,12 @@ export function capacityHttpProbe(pool, telemetryPool, timeline) {
         const client = await timed(group, 'pool-wait', () => target.connect(), name);
         const acquired = timeline && performance.now();
         return {
-          query(sql, args) { return timed(group, queryType(sql), () => client.query(sql, args)); },
+          query(sql, args) {
+            // These statements are also used by other services. Only the
+            // partner vehicle route measures them as identity lock queries.
+            const timelineStage = timeline && group === 'partner-vehicles' && partnerIdentityLockQueries.get(sql);
+            return timed(group, queryType(sql), () => client.query(sql, args), undefined, timelineStage);
+          },
           release() {
             if (timeline) timeline.capture(name, 'connection-hold', performance.now() - acquired);
             return client.release();
