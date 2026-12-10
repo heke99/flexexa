@@ -245,6 +245,10 @@ async function verify() {
       && matchesSchedule(normal, routeAttempts.byPhase.normal)
       && matchesSchedule(peak, routeAttempts.byPhase.peak), 'HTTP_ROUTE_SCHEDULE');
     requireCheck(verifiesRouteTotals(http.routeSamples, normal, peak), 'HTTP_ROUTE_RECONCILIATION');
+    if (shortProfile) {
+      requireCheck(http.routeSamples.every(row => row.expectedStatus !== 200 || (row.statuses['401'] ?? 0) === 0),
+        'HTTP_AUTH_REJECTIONS');
+    }
   }
   requireCheck(telemetry?.planned === expectedTelemetry && telemetry.scheduled === expectedTelemetry &&
     telemetry.committed === expectedTelemetry && telemetry.allObservationsCommitted === true, 'TELEMETRY_TOTAL');

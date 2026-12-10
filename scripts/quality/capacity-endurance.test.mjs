@@ -181,6 +181,17 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
       route.unexpectedOutcomes += 1;
     }
   }
+  function replacePartnerResponses(report, status, code, count) {
+    const sample = report.readSamples[0];
+    for (const routes of [sample.routeSamples, sample.routeSamplesByPhase.peak]) {
+      const partner = routes.find(row => row.key === 'partner');
+      partner.statuses['200'] -= count;
+      partner.statuses[status] = count;
+      partner.errorCodes = { [code]: count };
+      partner.expectedOutcomes -= count;
+      partner.unexpectedOutcomes += count;
+    }
+  }
   const telemetrySegments = enduranceSegments(86_400);
   const httpSchedule = capacityLoadSchedule(telemetrySegments, 'apiRequestsPerSecond');
   const attempts = plannedMixedReadAttempts(httpSchedule);
@@ -390,6 +401,11 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
     assert.equal(admittedResult.exit, 0);
     assert.equal(admittedResult.result.accepted, true);
     assert.equal(admittedResult.result.droppedHttp, 0);
+    const fullDayAuthFailures = structuredClone(correct);
+    replacePartnerResponses(fullDayAuthFailures, '401', 'UNAUTHENTICATED', 2);
+    const fullDayAuthResult = await check(fullDayAuthFailures);
+    assert.equal(fullDayAuthResult.exit, 0);
+    assert.equal(fullDayAuthResult.result.accepted, true);
     const shiftedRoute = structuredClone(correct);
     const shiftedHttp = shiftedRoute.readSamples[0];
     for (const [first, deep] of [shiftedHttp.routeSamples, shiftedHttp.routeSamplesByPhase.peak]) {
@@ -560,6 +576,17 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
       assert.equal(accepted.exit, 0);
       assert.equal(accepted.result.accepted, true);
       assert.equal(accepted.result.durationSeconds, 780);
+      const shortAuthFailures = structuredClone(short);
+      replacePartnerResponses(shortAuthFailures, '401', 'UNAUTHENTICATED', 2);
+      const shortAuthResult = await checkShort(shortAuthFailures);
+      assert.equal(shortAuthResult.exit, 2);
+      assert.deepEqual(shortAuthResult.result.failures, ['HTTP_AUTH_REJECTIONS']);
+      assert.equal(shortAuthResult.result.droppedHttp, 0);
+      const shortUnavailable = structuredClone(short);
+      replacePartnerResponses(shortUnavailable, '503', 'AUTH_UNAVAILABLE', 1);
+      const unavailableResult = await checkShort(shortUnavailable);
+      assert.equal(unavailableResult.exit, 0);
+      assert.equal(unavailableResult.result.accepted, true);
       const distributedShort = structuredClone(short);
       distributedShort.scenario = 'distributed';
       distributedShort.vehicleAccess.fleetTenants = 12;
