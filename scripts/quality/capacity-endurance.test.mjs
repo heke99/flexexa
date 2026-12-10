@@ -17,9 +17,9 @@ import { capacityPeakTimeline } from './capacity-peak-timeline.mjs';
 import { capacityHttpProbe } from './capacity-http-profile.mjs';
 import { capacityAdmission } from './capacity-admission.mjs';
 import { capacityLoadSchedule, capacityTelemetrySchedule, enduranceReconnect, enduranceSegments } from './capacity-load-schedule.mjs';
-import { measureEndurancePlans } from './capacity-endurance-plans.mjs';
-import { measureEnduranceReports } from './capacity-endurance-reports.mjs';
-import { measureEnduranceOperatorCdr } from './capacity-endurance-operator-cdr.mjs';
+import { expectedEndurancePlanCoverage, measureEndurancePlans } from './capacity-endurance-plans.mjs';
+import { expectedEnduranceReportExports, measureEnduranceReports } from './capacity-endurance-reports.mjs';
+import { expectedEnduranceOperatorCdr, measureEnduranceOperatorCdr } from './capacity-endurance-operator-cdr.mjs';
 import { prepareEnduranceBilling } from './capacity-endurance-billing.mjs';
 import { prepareCapacityPlanWorkerRehearsals } from './capacity-plan-worker-rehearsal.mjs';
 
@@ -163,6 +163,24 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
       ...(expectedError ? { errorCodes: { [expectedError]: attempts } } : { p95Ms: 1, p99Ms: 2 }) };
   });
   const admission = count => ({ planned: count, scheduled: count, admitted: count, finished: count, dropped: 0, unreached: 0 });
+  function accountForOneHttpDrop(report) {
+    const http = report.readSamples[0];
+    const peak = http.admissionByScheduledMinute.find(row => row.phase === 'peak');
+    for (const receipt of [peak, http.admissionByPhase.peak]) {
+      receipt.dropped += 1;
+      receipt.admitted -= 1;
+      receipt.finished -= 1;
+    }
+    http.admitted -= 1;
+    http.finished -= 1;
+    http.droppedByScheduledMinute[peak.minute] = 1;
+    for (const route of [http.routeSamples[0], http.routeSamplesByPhase.peak[0]]) {
+      route.dropped += 1;
+      route.statuses['200'] -= 1;
+      route.expectedOutcomes -= 1;
+      route.unexpectedOutcomes += 1;
+    }
+  }
   const telemetrySegments = enduranceSegments(86_400);
   const httpSchedule = capacityLoadSchedule(telemetrySegments, 'apiRequestsPerSecond');
   const attempts = plannedMixedReadAttempts(httpSchedule);
@@ -352,22 +370,7 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
     assert.deepEqual(wrongTelemetry, [{ exit: 2, failures: ['TELEMETRY_READBACK'] },
       { exit: 2, failures: ['TELEMETRY_READBACK'] }]);
     const accountedHttpDrop = structuredClone(correct);
-    const http = accountedHttpDrop.readSamples[0];
-    const peak = http.admissionByScheduledMinute.find(row => row.phase === 'peak');
-    for (const receipt of [peak, http.admissionByPhase.peak]) {
-      receipt.dropped += 1;
-      receipt.admitted -= 1;
-      receipt.finished -= 1;
-    }
-    http.admitted -= 1;
-    http.finished -= 1;
-    http.droppedByScheduledMinute[peak.minute] = 1;
-    for (const route of [http.routeSamples[0], http.routeSamplesByPhase.peak[0]]) {
-      route.dropped += 1;
-      route.statuses['200'] -= 1;
-      route.expectedOutcomes -= 1;
-      route.unexpectedOutcomes += 1;
-    }
+    accountForOneHttpDrop(accountedHttpDrop);
     const accountedResult = await check(accountedHttpDrop);
     assert.equal(accountedResult.exit, 2);
     assert.deepEqual(accountedResult.result.failures, ['HTTP_SCHEDULE_LOSS']);
@@ -514,6 +517,82 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
       assert.equal(result.accepted, false);
       assert.deepEqual(result.failures, [failure]);
     }
+
+    await t.test('short 780s profile validates its own terminal receipt and exact scheduled traffic', async () => {
+      const short = structuredClone(correct);
+      const segments = enduranceSegments(780, 60, 600);
+      const reconnect = enduranceReconnect(segments, 60);
+      const http = capacityLoadSchedule(segments, 'apiRequestsPerSecond');
+      const telemetry = capacityTelemetrySchedule(segments, reconnect);
+      const attempts = plannedMixedReadAttempts(http);
+      const windowRows = ({ windows }) => windows.map(({ minute, phase, planned }) => ({ minute, phase, ...admission(planned) }));
+      const completed = { planned: 13, attempted: 13, completed: 13 };
+      short.connectionPools = { api: 6, telemetry: 4 };
+      Object.assign(short.endurance, {
+        segments: segments.map(segment => ({ ...segment, apiRequestsPerSecond: segment.phase === 'peak' ? 300 : 100,
+          telemetryEventsPerSecond: segment.phase === 'peak' ? 600 : 230 })), reconnect,
+        identity: { syntheticTokenLifetimeSeconds: 15 }, telemetryRelationBytes: 146_000_000,
+        postgresStorageAtReadback: { databaseBytes: 178_000_000, walBytes: 352_000_000, cumulativeTempBytes: 0 },
+      });
+      delete short.endurance.storagePlan;
+      Object.assign(short.endurance.planWorkload, { plannedIntervals: 13, submitted: 13, completed: 13,
+        ...expectedEndurancePlanCoverage(13, 1) });
+      Object.assign(short.endurance.reportWorkload, completed, { accepted: 13, ...expectedEnduranceReportExports(13) });
+      Object.assign(short.endurance.operatorCdrWorkload, completed, expectedEnduranceOperatorCdr(13, 1));
+      Object.assign(short.endurance.billingWorkload, completed, { accepted: 26, processed: 26, replays: 13,
+        failureStates: 13, paidStates: 13, providerRetrievals: 91, inbox: { total: 26, processed: 26, invalid: 0 } });
+      Object.assign(short.readSamples[0], { scheduledSeconds: 780, plannedRequests: 198_000, requests: 198_000,
+        admitted: 198_000, finished: 198_000, admissionByScheduledMinute: windowRows(http),
+        admissionByPhase: { normal: admission(18_000), peak: admission(180_000) }, routeSamples: routes(attempts.total),
+        routeSamplesByPhase: { normal: routes(attempts.byPhase.normal), peak: routes(attempts.byPhase.peak) } });
+      Object.assign(short.telemetry.samples[0], { scheduledSeconds: 780, ...admission(413_400), committed: 413_400,
+        committedBySource: { normal_observation: 41_400, peak_observation: 360_000, reconnect_observation: 12_000 },
+        admissionByScheduledMinute: windowRows(telemetry),
+        admissionByPhase: { normal: admission(41_400), peak: admission(360_000), reconnect: admission(12_000) } });
+      Object.assign(short.telemetry.reconciliation, { expectedEnergyWh: 15_422_442_000, storedEnergyWh: 15_422_442_000 });
+      short.telemetry.reconciliation.history.observations = 413_403;
+
+      function checkShort(report, flags = ['--short-780'], status = {}, scenario = 'concentrated') {
+        const reportSha256 = createHash('sha256').update(JSON.stringify(report) + '\n').digest('hex');
+        return check(report, { elapsedSeconds: 790, reportSha256, ...status }, scenario, flags);
+      }
+      const accepted = await checkShort(short);
+      assert.equal(accepted.exit, 0);
+      assert.equal(accepted.result.accepted, true);
+      assert.equal(accepted.result.durationSeconds, 780);
+      const distributedShort = structuredClone(short);
+      distributedShort.scenario = 'distributed';
+      distributedShort.vehicleAccess.fleetTenants = 12;
+      Object.assign(distributedShort.endurance.planWorkload, expectedEndurancePlanCoverage(13, 12));
+      distributedShort.endurance.planWorkload.leaseTakeover.seriesRows = 1;
+      Object.assign(distributedShort.endurance.operatorCdrWorkload, expectedEnduranceOperatorCdr(13, 12));
+      const acceptedDistributed = await checkShort(distributedShort, ['--short-780'], {}, 'distributed');
+      assert.equal(acceptedDistributed.exit, 0);
+      assert.equal(acceptedDistributed.result.reportedFleetTenants, 12);
+      const wrongMode = await checkShort(short, []);
+      assert.equal(wrongMode.exit, 2);
+      assert.ok(wrongMode.result.failures.includes('SCHEDULE'));
+      const missingHash = await checkShort(short, ['--short-780'], { reportSha256: undefined });
+      assert.equal(missingHash.exit, 2);
+      assert.deepEqual(missingHash.result.failures, ['FINAL_REPORT_INTEGRITY']);
+      for (const [failure, mutate] of [
+        ['HTTP_SCHEDULE_LOSS', accountForOneHttpDrop],
+        ['HTTP_ADMISSION', report => report.readSamples[0].admissionByScheduledMinute.pop()],
+        ['HTTP_ADMISSION', report => { delete report.readSamples[0].admissionByPhase.peak; }],
+        ['TELEMETRY_READBACK', report => { report.telemetry.reconciliation.storedEnergyWh -= 1; }],
+        ['TELEMETRY_HISTORY_TOTAL', report => { report.telemetry.reconciliation.history.observations -= 1; }],
+        ['SHORT_PROFILE', report => { report.endurance.reconnect.startSeconds -= 1; }],
+        ['STORAGE_AND_READBACK', report => { delete report.endurance.postgresStorageAtReadback; }],
+        ['BILLING_JOBS', report => { report.endurance.billingWorkload.completed -= 1; }],
+      ]) {
+        const report = structuredClone(short);
+        mutate(report);
+        const outcome = await checkShort(report);
+        assert.equal(outcome.exit, 2);
+        assert.equal(outcome.result.accepted, false);
+        assert.ok(outcome.result.failures.includes(failure), JSON.stringify(outcome.result));
+      }
+    });
     for (const args of [[], ['quick', implementationSha256], ['concentrated', 'unverified']]) {
       const child = spawnSync(process.execPath, [program, directory, revision, ...args], { encoding: 'utf8' });
       assert.equal(child.status, 1);

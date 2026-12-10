@@ -6,21 +6,23 @@ import { mixedReadRouteContract, plannedMixedReadAttempts } from './capacity-mix
 import { profile } from './capacity-profile.mjs';
 import { expectedEnduranceShadowWh } from './capacity-telemetry.mjs';
 import { expectedEndurancePlanCoverage, verifiesEndurancePlanRecovery } from './capacity-endurance-plans.mjs';
-import { verifiesEnduranceStorage } from './capacity-endurance.mjs';
+import { verifiesEnduranceStorage, verifiesEnduranceStorageGuard } from './capacity-endurance.mjs';
 import { expectedEnduranceOperatorCdr } from './capacity-endurance-operator-cdr.mjs';
 import { expectedEnduranceReportExports } from './capacity-endurance-reports.mjs';
 import { expectedEnduranceBillingIngress } from './capacity-endurance-billing.mjs';
 
-const [directory, revision, scenario, implementationSha256, digestFlag] = process.argv.slice(2);
-const digestRequired = digestFlag === '--require-report-sha256';
-if (process.argv.length > 7 || (digestFlag !== undefined && !digestRequired) || !/^[a-f0-9]{40}$/.test(revision)
+const [directory, revision, scenario, implementationSha256, ...flags] = process.argv.slice(2);
+const shortProfile = flags.includes('--short-780');
+const digestRequired = shortProfile || flags.includes('--require-report-sha256');
+if (new Set(flags).size !== flags.length || flags.some(flag => !['--require-report-sha256', '--short-780'].includes(flag))
+  || !/^[a-f0-9]{40}$/.test(revision)
   || !['concentrated', 'distributed'].includes(scenario) || !/^[a-f0-9]{64}$/.test(implementationSha256)) {
-  throw Error('Usage: node scripts/quality/capacity-endurance-readback.mjs <run-directory> <charging-revision> <concentrated|distributed> <implementation-sha256> [--require-report-sha256]');
+  throw Error('Usage: node scripts/quality/capacity-endurance-readback.mjs <run-directory> <charging-revision> <concentrated|distributed> <implementation-sha256> [--require-report-sha256] [--short-780]');
 }
 
 const isCount = value => Number.isSafeInteger(value) && value >= 0;
 const routeContract = mixedReadRouteContract();
-const duration = profile.load.enduranceSeconds;
+const duration = shortProfile ? 780 : profile.load.enduranceSeconds;
 const cadence = profile.load.enduranceWorkloadCadenceSeconds;
 const expectedIntervals = Math.ceil(duration / cadence);
 const utf8 = new TextDecoder('utf-8', { fatal: true });
@@ -122,6 +124,31 @@ function verifiesTelemetryAdmission(samples, schedule, bySource) {
   return schedule.windows.every(({ minute, phase, planned }) => withoutLoss(byMinuteAndPhase.get(`${minute}:${phase}`), planned));
 }
 
+function verifiesShortProfile(result, segments, reconnect) {
+  const { endurance, connectionPools } = result ?? {};
+  const reported = endurance?.segments;
+  return result?.profiling === undefined && connectionPools?.api === 6 && connectionPools.telemetry === 4
+    && endurance?.identity?.syntheticTokenLifetimeSeconds === 15
+    && endurance.reconnect?.startSeconds === reconnect.startSeconds
+    && endurance.reconnect.durationSeconds === reconnect.durationSeconds
+    && Array.isArray(reported) && reported.length === segments.length
+    && segments.every(({ phase, startSeconds, durationSeconds }, index) => {
+      const segment = reported[index];
+      return segment?.phase === phase && segment.startSeconds === startSeconds && segment.durationSeconds === durationSeconds
+        && segment.apiRequestsPerSecond === profile.load[phase].apiRequestsPerSecond
+        && segment.telemetryEventsPerSecond === profile.load[phase].telemetryEventsPerSecond;
+    });
+}
+
+function verifiesShortStorage(endurance) {
+  const footprint = endurance?.postgresStorageAtReadback;
+  return verifiesEnduranceStorageGuard(endurance) && isCount(endurance.startingFreeMiB)
+    && endurance.startingFreeMiB >= endurance.storage.minimumObservedMiB
+    && isCount(endurance.telemetryRelationBytes) && endurance.telemetryRelationBytes > 0
+    && isCount(footprint?.databaseBytes) && footprint.databaseBytes >= endurance.telemetryRelationBytes
+    && isCount(footprint.walBytes) && isCount(footprint.cumulativeTempBytes);
+}
+
 async function read(name) {
   try {
     return await readFile(join(directory, name));
@@ -151,8 +178,8 @@ async function verify() {
   }
   const reportSha256 = createHash('sha256').update(nativeBytes).digest('hex');
   const result = rows.find(row => row.scope === 'local_loopback_native_postgres' && row.phase === 'endurance');
-  const segments = enduranceSegments(duration);
-  const reconnect = enduranceReconnect(segments);
+  const segments = shortProfile ? enduranceSegments(duration, 60, profile.load.peak.durationSeconds) : enduranceSegments(duration);
+  const reconnect = enduranceReconnect(segments, shortProfile ? profile.load.reconnect.durationSeconds : undefined);
   const httpSchedule = capacityLoadSchedule(segments, 'apiRequestsPerSecond');
   const routeAttempts = plannedMixedReadAttempts(httpSchedule);
   const expectedHttp = httpSchedule.planned;
@@ -188,6 +215,7 @@ async function verify() {
   requireCheck(result?.implementationSha256 === implementationSha256, 'IMPLEMENTATION_FINGERPRINT');
   requireCheck(load?.scheduleCompleted === true && http?.scheduledSeconds === duration &&
     telemetry?.scheduledSeconds === duration && load.reconnect?.additionalEvents === reconnect.additionalEvents, 'SCHEDULE');
+  if (shortProfile) requireCheck(verifiesShortProfile(result, segments, reconnect), 'SHORT_PROFILE');
   const httpTotalsMatch = result?.readSamples?.length === 1 && http?.plannedRequests === expectedHttp && http.requests === expectedHttp
     && isCount(http.admitted) && http.admitted <= expectedHttp && http.finished === http.admitted;
   const httpAdmissionMatches = verifiesHttpAdmission(http, httpSchedule);
@@ -230,7 +258,7 @@ async function verify() {
     reconciled.history?.available === true && reconciled.history.exactReplayDeduplicated === true &&
     reconciled.history.lateObservationRetained === true && reconciled.history.conflictingReplayExcluded === true, 'TELEMETRY_READBACK');
   requireCheck(reconciled?.history?.observations === expectedHistoryRows, 'TELEMETRY_HISTORY_TOTAL');
-  requireCheck(verifiesEnduranceStorage(load, expectedHistoryRows), 'STORAGE_AND_READBACK');
+  requireCheck(shortProfile ? verifiesShortStorage(load) : verifiesEnduranceStorage(load, expectedHistoryRows), 'STORAGE_AND_READBACK');
   const plan = load?.planWorkload;
   const planComplete = plan?.cadenceSeconds === cadence && plan.plannedIntervals === expectedIntervals
     && plan.submitted === expectedIntervals && plan.completed === expectedIntervals
@@ -266,6 +294,7 @@ async function verify() {
     && Number.isFinite(billing.p95Ms) && billing.p95Ms >= 0, 'BILLING_JOBS');
 
   console.log(JSON.stringify({ complete: status.status === 'finished', accepted: failures.length === 0,
+    ...(shortProfile ? { durationSeconds: duration } : {}),
     failures, expectedHttp, expectedTelemetry, reportSha256, chargingRevision: result?.revision ?? null,
     expectedScenario: scenario, reportedScenario: result?.scenario ?? null,
     expectedFleetTenants, reportedFleetTenants: result?.vehicleAccess?.fleetTenants ?? null,
