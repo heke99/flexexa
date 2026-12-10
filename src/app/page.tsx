@@ -1,15 +1,53 @@
+import Image from "next/image";
 import Link from "next/link";
-import { EnergyGraphic, Arrow } from "@/components/site";
+import { Arrow } from "@/components/site";
+import { customerPortalEntry } from "@/lib/customer-portal-entry";
+import { readPublicOffers } from "@/domains/partner-offers/publication";
 
 export default function HomePage() {
-  return <main id="main">
-    <section className="hero wrap">
-      <div className="hero-copy"><span className="eyebrow"><i /> ENERGI I RÄTT RIKTNING</span><h1>Mer kraft.<br />Mindre <em>friktion.</em></h1><p className="lead">Smartare laddning för bilförare. Intelligent energistyrning för företag. Två erbjudanden med en gemensam riktning: bättre användning av energin.</p><div className="actions"><Link className="button primary" href="/energi">Flexexa för företag <Arrow /></Link><Link className="text-link" href="/energioptimering">Hitta mitt energiupplägg <Arrow /></Link></div><Link href="/elbilsabonnemang" className="text-link home-subscription-link">Jämför pris och villkor för laddabonnemanget <Arrow /></Link><p className="fine hero-note">För bilförare, elbolag och energipartner.</p></div>
-      <EnergyGraphic />
-    </section>
-    <section className="statement"><div className="wrap statement-inner"><span>EN PLATTFORM. FLER MÖJLIGHETER.</span><p>Från bilen på uppfarten<br />till företagets energiresurser.</p></div></section>
-    <section className="wrap section"><div className="section-heading"><div><span className="eyebrow">VÄLJ DIN VÄG</span><h2>Samma energi.<br />Olika behov.</h2></div><p>Två erbjudanden, byggda kring samma idé: energin ska arbeta smartare för dig.</p></div><div className="offer-grid"><Link className="offer-card energy-offer" href="/energi"><span className="card-top">01 / FÖR FÖRETAG <Arrow /></span><div className="mini-grid" aria-hidden="true"><b>↗</b><span>EN ANSLUTNING.<br />FLER MÖJLIGHETER.</span></div><h3>Gör energin<br />till en möjlighet.</h3><p>Anslut och samordna laddning och energiresurser. Utforska ett partnerskap kring styrning, optimering och flexibilitet.</p><span className="card-link">Utforska Flexexa Energy <Arrow /></span></Link><Link className="offer-card charge-offer" href="/ladda"><span className="card-top">02 / FÖR BILFÖRARE <Arrow /></span><div className="charge-mark" aria-hidden="true">↯</div><h3>Ladda bilen.<br />Förenkla vardagen.</h3><p>Ett samlat upplägg för hemmaladdning och laddning hos anslutna partner. Kontakta oss om omfattning och villkor.</p><span className="card-link">Upptäck laddabonnemanget <Arrow /></span></Link></div></section>
-    <section className="wrap section"><div className="section-heading"><div><span className="eyebrow">SÅ TÄNKER VI</span><h2>Det ska vara enkelt<br />att använda energin rätt.</h2></div></div><div className="three-grid">{[["01","Anslut","Bilar, laddare och andra energiresurser genom en gemensam plattform."],["02","Samordna","Planera efter kundens behov, tillgänglig effekt och energins pris."],["03","Följ upp","Förstå laddning, styrning och underlag med tydlig historik."]].map(([n,t,p])=><article className="step" key={n}><span>{n}</span><h3>{t}</h3><p>{p}</p></article>)}</div></section>
-    <section className="wrap section"><div className="cta-panel"><div><span className="eyebrow">BYGG NÄSTA STEG MED OSS</span><h2>Erfarenhet från er.<br />Ny energi från oss.</h2><p>Vi vill prata med elbolag, laddoperatörer, bilhandlare och företag som vill utforska ett samarbete.</p></div><Link href="/kontakt" className="button light">Starta en partnerdialog <Arrow /></Link></div></section>
-  </main>;
+  const offers = readPublicOffers();
+  return (
+    <main id="main">
+      <section className="hero wrap charging-home">
+        <div className="hero-copy">
+          <h1>Ladda hemma och på vägen.</h1>
+          <p className="lead">
+            Ett laddabonnemang för din bil. Få ersättning för verifierad hemmaladdning
+            och ladda på anslutna publika stationer. Du väljer själv ditt elavtal.
+          </p>
+          <div className="actions">
+            <Link className="button primary" href="/elbilsabonnemang">Jämför laddabonnemang <Arrow /></Link>
+            <a className="text-link" href={customerPortalEntry("konto")}>Till min laddning</a>
+          </div>
+          {offers?.purchaseAvailable === false && <p className="fine hero-note">{offers.availabilityReason}</p>}
+        </div>
+        <figure className="charging-photo">
+          <Image
+            src="/images/laddpunkt.webp"
+            alt="Laddkabel ansluten till en publik laddstation"
+            width={1200}
+            height={799}
+            unoptimized
+          />
+          <figcaption>
+            Foto <a href="https://commons.wikimedia.org/wiki/File:Close-up_of_an_electric_car_charging_station_with_a_car_plugged_in.jpg">Ivan Radic</a>,
+            {" "}<a href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a>. Beskuret.
+          </figcaption>
+        </figure>
+      </section>
+      <section className="wrap section charging-services" aria-labelledby="charging-services">
+        <h2 id="charging-services">För hemmet och företaget</h2>
+        <article className="charging-service">
+          <h3>Smartladdning</h3>
+          <p>Se vilka möjligheter din bil, laddbox och ditt elavtal ger för att planera laddningen hemma.</p>
+          <Link className="text-link" href="/energy-wizard">Öppna energiguiden <Arrow /></Link>
+        </article>
+        <article className="charging-service">
+          <h3>Laddning för företag</h3>
+          <p>Se hur ni kan samordna laddning, effekt och energiresurser.</p>
+          <Link className="text-link" href="/energi">Se företagslösningen <Arrow /></Link>
+        </article>
+      </section>
+    </main>
+  );
 }

@@ -1,5 +1,57 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Arrow, EnergyGraphic } from "@/components/site";
-export const metadata: Metadata = { title: "Energistyrning för företag" };
-export default function EnergyPage() { return <main id="main"><section className="wrap hero"><div className="hero-copy"><span className="eyebrow">FLEXEXA FÖR FÖRETAG</span><h1>Er energi.<br />Fler <em>möjligheter.</em></h1><p className="lead">Samla laddning och energiresurser i ett gemensamt upplägg. Prata med oss om anslutning, styrning och optimering för er verksamhet.</p><div className="actions"><Link href="/kontakt?intresse=partner" className="button primary">Utforska ett samarbete <Arrow /></Link></div><p className="fine">För elbolag, laddoperatörer, fastigheter och fordonsflottor.</p></div><EnergyGraphic /></section><section className="wrap section"><div className="section-heading"><div><span className="eyebrow">FÖR ER VERKSAMHET</span><h2>Olika verksamheter.<br />En gemensam riktning.</h2></div></div><div className="three-grid">{[["Elbolag & energipartner","Utforska smart laddning och styrning som en del av ert kunderbjudande."],["Laddoperatörer & bilhandlare","Prata med oss om laddsamarbeten och distribution av laddabonnemang."],["Fastigheter & fordonsflottor","Utforska hur laddbehov och tillgänglig effekt kan samordnas."]].map(([t,p])=><article className="step" key={t}><span aria-hidden="true">↗</span><h3>{t}</h3><p>{p}</p></article>)}</div></section><section className="tint-section"><div className="wrap section"><span className="eyebrow">ETT SAMMANHÄNGANDE UPPLÄGG</span><h2>Från anslutning<br />till bättre beslut.</h2><div className="feature-list">{[["01","Anslutning","Anslutningsbehov för bilar, laddare och andra energiresurser kartläggs för ert upplägg."],["02","Smart styrning","Laddplanering efter användarens behov, elpris och tillgänglig kapacitet."],["03","Flexibilitet","Flexibilitetsupplägg genom externa BSP-partner. Marknadsåtkomst och resurskrav fastställs i respektive samarbete."],["04","Spårbar uppföljning","Tydlig historik, behörigheter och underlag för styrning och avräkning."]].map(([n,t,p])=><article key={n}><span>{n}</span><h3>{t}</h3><p>{p}</p></article>)}</div></div></section><section className="wrap section"><div className="cta-panel"><div><span className="eyebrow">LÅT OSS BÖRJA MED ERT BEHOV</span><h2>Vad vill ni göra<br />med er energi?</h2><p>Berätta om er verksamhet, era resurser och vad ni vill utforska. Vi tar dialogen därifrån.</p></div><Link className="button light" href="/kontakt?intresse=partner">Kontakta Flexexa <Arrow /></Link></div></section></main>; }
+
+export const metadata: Metadata = {
+  title: "Laddning och energistyrning för företag",
+  description: "Gridex Laddning för fordonsflottor, fastigheter, elbolag och energipartner.",
+};
+
+const businesses = [
+  ["Fastigheter och fordonsflottor", "Planera laddning utifrån era fordons laddbehov och den effekt som finns tillgänglig på platsen."],
+  ["Elbolag och energipartner", "Komplettera kunderbjudandet med energiplanering och smartladdning där utrustning och avtal ger stöd."],
+  ["Laddoperatörer och bilhandlare", "Prata med oss om laddnätverk och hur laddabonnemang kan erbjudas era kunder."],
+];
+
+const capabilities = [
+  ["Anslutning", "Kartlägg bilar, laddare och andra energiresurser i verksamheten."],
+  ["Smart styrning", "Planera laddning efter användarnas behov, elpris och tillgänglig kapacitet."],
+  ["Flexibilitet", "Bedöm om resurserna kan användas i ett flexibilitetsupplägg via en extern BSP-partner. Krav och marknadsåtkomst fastställs i respektive samarbete."],
+  ["Uppföljning", "Följ vem som får styra, vilka åtgärder som utförts och vilket underlag som används för avräkning."],
+];
+
+export default function EnergyPage() {
+  return (
+    <main id="main">
+      <section className="wrap hero">
+        <div className="hero-copy">
+          <h1>Laddning för företag</h1>
+          <p className="lead">Samordna laddning med den effekt som finns tillgänglig. Vi hjälper er att bedöma vilka fordon, laddare och energiresurser som kan ingå i ert upplägg.</p>
+          <div className="actions">
+            <Link href="/kontakt?intresse=partner" className="button primary">Kontakta oss om företagsladdning <Arrow /></Link>
+          </div>
+        </div>
+        <EnergyGraphic />
+      </section>
+      <section className="wrap section">
+        <h2>Laddning för er verksamhet</h2>
+        <div className="three-grid">
+          {businesses.map(([title, description]) => (
+            <article className="step" key={title}><h3>{title}</h3><p>{description}</p></article>
+          ))}
+        </div>
+      </section>
+      <section className="tint-section">
+        <div className="wrap section">
+          <h2>Från anslutning till uppföljning</h2>
+          <div className="offer-grid">
+            {capabilities.map(([title, description]) => (
+              <article className="step" key={title}><h3>{title}</h3><p>{description}</p></article>
+            ))}
+          </div>
+          <p className="fine">Funktioner och behörigheter fastställs för respektive avtal. Läs mer om <Link href="/energy-wizard/planering">företagets energiplanering</Link>.</p>
+        </div>
+      </section>
+    </main>
+  );
+}

@@ -1,5 +1,20 @@
 # Beslut
 
+## Beslut 2026-12-10 — Gridex Laddning
+
+Gridex är kundvarumärket för el och laddning. Gridex Laddning är produktområdet. Gridex Laddabonnemang fungerar med valfri elleverantör. Gridex El + Laddning är det kombinerade erbjudandet. Smartladdning, Flottladdning och Flexibilitet används som funktionsnamn. De publicerade laddvillkoren anger Trafexa Nordic AB som avtalspart. Gridex El AB är avtalspart för elavtalet.
+
+| Projekt | Ansvar |
+|---|---|
+| Denna Next-webb | Gridex Laddnings webb, energiguide, partneringång och publik PWA. Återanvänd samma visuella grund som Gridex Web. Erbjudandets belopp, köpstatus och villkorsversion kommer från befintlig publicering. |
+| charging-subscription | Drift av laddportalen, ladd-API, abonnemang, fordon, sessioner, fakturering och styrning. Återanvänd laddplattformens Supabase och AWS. Inför en komplett Gridex Laddning-profil med laddnings- och företagsnavigation baserad på produktbehörigheter. |
+| Gridex Web och appen | Publik ingång på gridex.se/laddning och gemensam Mina sidor och app. En verifierad kontokoppling öppnar laddvyer via ladd-API:t. En användare med bara laddning ska få åtkomst utan elavtal. |
+| Gridex Ops | Elavtal, leveransstatus, anläggningar, mätvärden och elhandelsfakturering. Bekräftad rabattgrundande leverans används vid rabattbeslut i laddplattformen. |
+
+Webbens namn, tema, erbjudandeetiketter och manifest ändras först. Laddportalen får sin Gridex-profil innan den valideras på ladda.gridex.se. Vid domänbytet provas befintliga och nya inloggningsreturer, inbjudningar, Stripe-returer, applänkar, villkors-PDF och partnerlänkar. Befintliga ID:n och dokumentversioner gör att order, laddhistorik och tidigare accepterade villkor kan läsas genom övergången.
+
+Gridex och laddplattformen har separata Supabase-projekt. Börja med verifierad länkning av Gridex-identitet till befintligt laddkonto och en läsvy för fordon och laddhistorik. Ladd-API:t kontrollerar kontots aktuella medlemskap vid varje anrop. Prova åtkomst med både en laddkund och en kombinationskund, nekad åtkomst till annat konto samt återkallelse. Köp, rabattsättning och fysisk styrning provas som egna flöden före aktivering.
+
 ## Beslut 2026-11-23 — begränsad utrullning och hanterad återställning
 
 Ägaren har senarelagt återställningsövningen från hanterad Supabase-backup som villkor för att gå vidare med förberedelserna och den begränsade utrullningen. Den lokala återställningen är verifierad. Den hanterade övningen står kvar som öppen i R57 och befintliga backupinställningar berörs inte av beslutet. För breddlansering gäller masterplanens krav. [R57](progress/r57-managed-restore.md) · [Utrullningsprotokoll](progress/limited-rollout.md)

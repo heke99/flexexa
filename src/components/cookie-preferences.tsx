@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useRef, useState, useSyncExternalStore } from "react";
+import { siteBrand } from "@/lib/site-brand";
 
 const storageKey = "flexexa.cookie-preferences.v1";
 const changeEvent = "flexexa-cookie-preferences-changed";
@@ -46,12 +47,12 @@ export function CookiePreferences() {
   }
   return <>
     {choice === "unset" && !dismissed ? <section className="cookie-banner" role="region" aria-labelledby="cookie-banner-title">
-      <div><span className="eyebrow">DIN INTEGRITET</span><h2 id="cookie-banner-title">Du bestämmer över din webbupplevelse.</h2><p>Vi använder ingen analys- eller reklamspårning. Ditt cookieval sparas i webbläsaren så att du slipper se det här meddelandet igen. <Link href="/cookies">Läs om cookies</Link>.</p></div>
+      <div><h2 id="cookie-banner-title">Cookies på webbplatsen</h2><p>Vi använder ingen analys- eller reklamspårning. Ditt cookieval sparas i webbläsaren så att du slipper se det här meddelandet igen. <Link href="/cookies">Läs om cookies</Link>.</p></div>
       <div className="cookie-actions"><button type="button" className="button primary" onClick={save}>Endast nödvändiga</button><button type="button" className="button" onClick={openSettings}>Inställningar</button></div>
     </section> : null}
     <dialog id="cookie-settings" className="cookie-dialog" ref={dialog} aria-labelledby="cookie-settings-title" aria-describedby="cookie-settings-description">
-      <div className="cookie-dialog-heading"><span className="eyebrow">FLEXEXA / INTEGRITET</span><button type="button" className="cookie-close" aria-label="Stäng cookieinställningar" onClick={() => dialog.current?.close()}>×</button></div>
-      <h2 id="cookie-settings-title">Dina cookieinställningar.</h2>
+      <div className="cookie-dialog-heading"><span className="eyebrow">{siteBrand.name}</span><button type="button" className="cookie-close" aria-label="Stäng cookieinställningar" onClick={() => dialog.current?.close()}>×</button></div>
+      <h2 id="cookie-settings-title">Dina cookieinställningar</h2>
       <p id="cookie-settings-description">Här ser du vad som används på webbplatsen. Analys och marknadsföring är inte aktiverade och kan inte slås på här.</p>
       <div className="cookie-category"><div><h3>Nödvändiga funktioner</h3><p>Ditt val sparas lokalt i 180 dagar. Ingen profil eller något kund-ID skapas.</p></div><span className="cookie-badge">Alltid aktiva</span></div>
       <div className="cookie-category"><div><h3>Statistik och analys</h3><p>Inga analysverktyg eller statistikcookies används av webbplatsen.</p></div><span className="cookie-badge inactive">Används inte</span></div>

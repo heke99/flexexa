@@ -1,6 +1,80 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { formatOfferAmount, readPublicOffers } from "@/domains/partner-offers/publication";
 import { Arrow } from "@/components/site";
-export const metadata: Metadata = { title: "Ett enklare laddliv" };
-export default function ChargePage() { const offers=readPublicOffers(); return <main id="main"><section className="wrap hero charge-hero"><div className="hero-copy"><span className="eyebrow">FLEXEXA FÖR BILFÖRARE</span><h1>Mer väg.<br />Mindre <em>laddpussel.</em></h1><p className="lead">Hemmaladdning och laddning hos anslutna partner i ett samlat upplägg. {offers && `Jämför Flexexa för ${formatOfferAmount(offers.standardAmountMinor)} kr/månad med Flexexa med kvalificerande Gridexrabatt för ${formatOfferAmount(offers.gridexAmountMinor)} kr/månad, inklusive moms.`}</p><div className="actions"><Link href="/elbilsabonnemang" className="button primary">Jämför laddabonnemangen <Arrow /></Link><Link href="/energioptimering" className="text-link">Hitta mitt energiupplägg <Arrow /></Link></div><p className="fine">Köp öppnar när laddnätverk och kompatibla hemmaladdare har verifierats. Aktuell tillgänglighet visas i kundportalen.</p></div><div className="charge-visual"><div className="charge-visual-top">DIN VARDAG. SMARTARE LADDNING.</div><div className="battery-illustration" aria-hidden="true"><span>↯</span></div><h2>Redo för<br />nästa resa.</h2><p>Planera efter när du behöver bilen.</p><span className="pill">EN DEL AV FLEXEXA</span></div></section><section className="wrap section"><div className="section-heading"><div><span className="eyebrow">ETT SAMLAT LADDUPPLÄGG</span><h2>Hemma, på väg.<br />Samma överblick.</h2></div></div><div className="three-grid">{[["Hemma","Utgångspunkten är ditt laddbehov och när bilen behöver vara redo. Hemersättning avser godkänd laddenergi på elhandelsfakturan, inte nätavgifter."],["På väg","Vilka laddplatser som ingår beror på det avtalade partnernätverket. Kontrollera täckning och villkor i ditt erbjudande."],["I din app","Utforska hur laddmål och avresetid påverkar planeringen i vår ladddemo. Funktioner och anslutningar specificeras i respektive avtal."]].map(([t,p])=><article className="step" key={t}><span aria-hidden="true">↗</span><h3>{t}</h3><p>{p}</p></article>)}</div></section><section className="wrap section compact"><div className="notice"><h3>Vad ingår i ditt erbjudande?</h3><p>Pris, kompatibilitet, anslutna laddnätverk och abonnemangsvillkor ska framgå före tecknande. En kontaktförfrågan är ingen beställning och innebär ingen betalning.</p></div></section><section className="wrap section"><span className="eyebrow">VANLIGA FRÅGOR</span><h2>Lite tydligare,<br />redan nu.</h2><div className="faq">{[["Hur får jag ett erbjudande?","Kontakta oss och berätta om din bil och hur du laddar. Tillgänglighet, omfattning och villkor bekräftas innan något avtal ingås."],["Vilka laddplatser omfattas?","Endast laddplatser som omfattas av ditt avtalade partnernätverk. Tillgång till andra stationer ingår inte automatiskt."],["Måste jag byta elhandelsbolag?","Ett byte av elhandelsbolag är inte utgångspunkten för laddabonnemanget. Eventuella krav framgår av ditt erbjudande."],["Är ladddemon kopplad till min bil?","Nej. Den är en lokal illustration av laddplanering och skickar inga kommandon till bilar eller laddare."]].map(([q,a])=><details key={q}><summary>{q}<span aria-hidden="true">+</span></summary><p>{a}</p></details>)}</div></section></main>; }
+import { chargingOfferNames } from "@/domains/partner-offers/presentation";
+import { formatOfferAmount, readPublicOffers } from "@/domains/partner-offers/publication";
+
+export const metadata: Metadata = {
+  title: "Ladda hemma och på vägen",
+  description: "Jämför Gridex laddabonnemang med eget elavtal eller tillsammans med Gridex el.",
+};
+
+const questions = [
+  ["Hur beställer jag?", "Se pris, villkor och aktuell tillgänglighet för respektive alternativ. Nya köp är stängda tills laddnätverk och kompatibla hemmaladdare har verifierats."],
+  ["Vilka laddplatser omfattas?", "Abonnemanget gäller för laddplatser i det avtalade partnernätverket. Kontrollera täckningen när du väljer erbjudande."],
+  ["Måste jag byta elhandelsbolag?", `Med ${chargingOfferNames.standalone} kan du behålla din nuvarande elleverantör. ${chargingOfferNames.withElectricity} ger rabatt på laddabonnemanget vid bekräftad rabattgrundande elleverans.`],
+  ["Hur fungerar ladddemon?", "Demon visar i webbläsaren hur laddmål och avresetid påverkar en plan. Inga laddare eller bilar styrs från demonstrationen."],
+];
+
+export default function ChargePage() {
+  const offers = readPublicOffers();
+
+  return (
+    <main id="main">
+      <section className="wrap hero charge-hero">
+        <div className="hero-copy">
+          <h1>Ladda hemma och på vägen</h1>
+          <p className="lead">Ett laddabonnemang för din bil, med ersättning för verifierad hemmaladdning och publik laddning inom det avtalade nätverket.</p>
+          {offers && (
+            <p>
+              {chargingOfferNames.standalone} kostar {formatOfferAmount(offers.standardAmountMinor)} kr/mån inklusive moms.
+              Med en bekräftad rabattgrundande elleverans från Gridex kostar laddabonnemanget {formatOfferAmount(offers.gridexAmountMinor)} kr/mån inklusive moms.
+              Elavtalet faktureras separat.
+            </p>
+          )}
+          <div className="actions">
+            <Link href="/elbilsabonnemang" className="button primary">Jämför laddabonnemangen <Arrow /></Link>
+            <Link href="/energioptimering" className="text-link">Kartlägg ditt hem <Arrow /></Link>
+          </div>
+          {offers && <p className="fine">{offers.availabilityReason}</p>}
+        </div>
+        <div className="charge-visual">
+          <div className="battery-illustration" aria-hidden="true"><span>↯</span></div>
+          <h2>Planera din laddning</h2>
+          <p>Se hur laddmål och avresetid påverkar en laddplan.</p>
+          <Link href="/app" className="text-link">Öppna ladddemon <Arrow /></Link>
+        </div>
+      </section>
+
+      <section className="wrap section">
+        <h2>Så fungerar laddabonnemanget</h2>
+        <div className="three-grid">
+          <article className="step">
+            <h3>Hemmaladdning</h3>
+            <p>Ersättning för verifierad laddenergi visas på laddfakturan. Beräkningen utgår från det rörliga elhandelspriset enligt abonnemangsvillkoren.</p>
+          </article>
+          <article className="step">
+            <h3>Publik laddning</h3>
+            <p>Vilka laddplatser som ingår beror på det avtalade partnernätverket. Du ser aktuell täckning i erbjudandet före beställning.</p>
+          </article>
+          <article className="step">
+            <h3>Kundportalen</h3>
+            <p>Se tidigare beställningar och uppgifter om ditt abonnemang när du loggar in.</p>
+          </article>
+        </div>
+      </section>
+
+      <section className="wrap section">
+        <h2>Vanliga frågor om laddning</h2>
+        <div className="faq">
+          {questions.map(([question, answer]) => (
+            <details key={question}>
+              <summary>{question}<span aria-hidden="true">+</span></summary>
+              <p>{answer}</p>
+            </details>
+          ))}
+        </div>
+      </section>
+    </main>
+  );
+}

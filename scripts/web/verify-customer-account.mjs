@@ -1001,7 +1001,7 @@ try {
   const retry = await execute('return [...document.links].find(link => link.textContent === "Försök igen");');
   assert.ok(retry?.[elementKey], 'Public offline page must offer a retry link');
   await browserCommand(`/element/${retry[elementKey]}/click`, {});
-  await pending(() => execute('return navigator.onLine && document.querySelector("h1")?.textContent.startsWith("Mer väg.");'));
+  await pending(() => execute('return navigator.onLine && document.querySelector("h1")?.textContent.startsWith("Ladda hemma och på vägen");'));
   assert.equal(new URL(await browserCommand('/url')).pathname, '/ladda');
   await browserCommand('/url', { url: startURL + overview });
   await pending(async () => /Logga in/.test(await text()));
