@@ -3,15 +3,15 @@ const offlinePage = `<!doctype html>
 <html lang="sv">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Du är offline | Flexexa</title>
+<title>Du är offline | Gridex Laddning</title>
 <style>
-  :root { color-scheme: light; background: #f5f6ef; color: #123c35; font: 1rem/1.5 system-ui, sans-serif; }
+  :root { color-scheme: dark; background: #08090b; color: #f4f6f7; font: 1rem/1.5 system-ui, sans-serif; }
   main { max-width: 36rem; margin: 12vh auto 0; padding: 1.5rem; }
   h1 { font-size: clamp(2rem, 8vw, 3rem); line-height: 1.1; }
   a { color: inherit; text-underline-offset: .2em; }
 </style>
 <main>
-  <p>Flexexa</p>
+  <p>Gridex Laddning</p>
   <h1>Du är offline</h1>
   <p>Anslut till internet för att öppna sidan.</p>
   <a href="">Försök igen</a>

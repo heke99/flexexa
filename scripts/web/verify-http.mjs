@@ -44,7 +44,7 @@ try {
   assert.equal(manifestResponse.status, 200, 'WEB_MANIFEST_STATUS');
   assert.match(manifestResponse.headers.get('content-type') ?? '', /^application\/manifest\+json\b/i, 'WEB_MANIFEST_CONTENT_TYPE');
   const manifest = await manifestResponse.json();
-  assert.equal(manifest.name, 'Flexexa', 'WEB_MANIFEST_NAME');
+  assert.equal(manifest.name, 'Gridex Laddning', 'WEB_MANIFEST_NAME');
   assert.equal(manifest.lang, 'sv', 'WEB_MANIFEST_LOCALE');
   assert.equal(manifest.id, '/', 'WEB_MANIFEST_ID');
   assert.equal(manifest.start_url, '/', 'WEB_MANIFEST_START_URL');
@@ -79,6 +79,7 @@ try {
     const route = await request(path); assert.equal(route.status,200,`WEB_ROUTE_${path}`);
     const body = await route.text();
     assert.ok(!body.includes(canary));
+    if (path === '/ladda') assert.match(body, /<h1>Ladda hemma och på vägen<\/h1>/, 'WEB_CHARGING_HEADING');
     if (path === '/app') assert.match(body, /INTERAKTIV FÖRHANDSVISNING/, 'WEB_APP_PREVIEW');
   }
   const contactInterests = [

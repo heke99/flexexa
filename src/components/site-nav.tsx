@@ -5,10 +5,10 @@ import {usePathname} from "next/navigation";
 import { customerPortalEntry } from "@/lib/customer-portal-entry";
 
 const links = [
+  ["/ladda", "Laddning"],
+  ["/elbilsabonnemang", "Laddabonnemang"],
+  ["/energy-wizard", "Energiguide"],
   ["/energi", "För företag"],
-  ["/ladda", "För bilförare"],
-  ["/elbilsabonnemang", "Elbilsabonnemang"],
-  ["/energy-wizard", "Energioptimering"],
 ] as const;
 
 export function SiteNav() {
@@ -18,6 +18,6 @@ export function SiteNav() {
       aria-current={pathname === href || pathname.startsWith(href + "/") ? "page" : undefined}>
       {label}
     </Link>)}
-    <a href={customerPortalEntry("konto")} className="nav-account">Mitt konto</a>
+    <a href={customerPortalEntry("konto")} className="nav-account">Mina sidor</a>
   </nav>;
 }

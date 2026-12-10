@@ -8,9 +8,9 @@ import { join, resolve } from 'node:path';
 import { canary } from './http-contract.mjs';
 
 export function assertSnapshot(snapshot, width) {
-  assert.equal(snapshot?.title, 'Flexexa — energi i rätt riktning');
+  assert.equal(snapshot?.title, 'Gridex Laddning');
   assert.equal(snapshot?.language, 'sv');
-  assert.equal(snapshot?.heading, 'Mer kraft.Mindre friktion.');
+  assert.equal(snapshot?.heading, 'Ladda hemma och på vägen.');
   assert.equal(snapshot?.mainCount, 1);
   assert.equal(snapshot?.errorOverlay, false);
   assert.equal(snapshot?.secretVisible, false);
@@ -85,9 +85,9 @@ export async function verifyBrowser(base) {
       });
       assert.deepEqual(installabilityErrors, [], 'WEB_BROWSER_INSTALLABILITY_ERRORS');
       const accountEntry = await request(`${prefix}/execute/sync`, {
-        script: 'return document.querySelector("nav .nav-account")?.getAttribute("href");', args: [],
+        script: 'const link = document.querySelector("nav .nav-account"); return { href: link?.getAttribute("href"), label: link?.textContent.trim() };', args: [],
       });
-      assert.equal(accountEntry, '/app/konto', 'WEB_BROWSER_PORTAL_ACCOUNT_LINK');
+      assert.deepEqual(accountEntry, { href: '/app/konto', label: 'Mina sidor' }, 'WEB_BROWSER_PORTAL_ACCOUNT_LINK');
       const logs = await request(`${prefix}/se/log`, { type: 'browser' });
       // Asset status is separately enforced by the production HTTP test. This
       // gate checks actual JavaScript/console failures, not a missing favicon.

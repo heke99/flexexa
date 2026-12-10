@@ -1,3 +1,4 @@
+import { siteBrand } from "@/lib/site-brand";
 import {cookies} from "next/headers";
 import {NextResponse} from "next/server";
 import {adminCookieOptions,adminInventoryCookie,inventoryTokenForLogout} from "@/domains/applications/admin-mfa";
@@ -90,7 +91,7 @@ export async function POST(request:Request){
   const { token_hash: tokenHash, email: linkedEmail } = await readAuthReceipt(generated);
   if (!isOwnerLinkToken(tokenHash) || linkedEmail !== email) throw new ApplicationError("INVALID_AUTH_RESPONSE", 502);
   returnUrl.hash = new URLSearchParams({ token_hash: tokenHash }).toString();
-  const sent=await requestAdminDependency("https://api.resend.com/emails",{method:"POST",headers:{Authorization:`Bearer ${mailKey}`,"Content-Type":"application/json","Idempotency-Key":`flexexa-owner-${randomUUID()}`},body:JSON.stringify({from:"Flexexa via Trafexa Nordic <info@trafexa.com>",to:[email],reply_to:"info@flexexa.com",subject:"Logga in som superadmin på Flexexa",text:`Öppna länken och välj Bekräfta inloggning:\n\n${returnUrl.href}\n\nLänken är personlig, gäller en gång och slutar gälla efter en timme. Dela den inte. Begär en ny länk om den har gått ut.\n\nFlexexa / Trafexa Nordic AB`}),signal:AbortSignal.timeout(15000)}, "EMAIL_PROVIDER");
+  const sent=await requestAdminDependency("https://api.resend.com/emails",{method:"POST",headers:{Authorization:`Bearer ${mailKey}`,"Content-Type":"application/json","Idempotency-Key":`flexexa-owner-${randomUUID()}`},body:JSON.stringify({from:siteBrand.name+" via Trafexa Nordic <info@trafexa.com>",to:[email],reply_to:siteBrand.contactEmail,subject:"Logga in som superadmin på "+siteBrand.name,text:`Öppna länken och välj Bekräfta inloggning:\n\n${returnUrl.href}\n\nLänken är personlig, gäller en gång och slutar gälla efter en timme. Dela den inte. Begär en ny länk om den har gått ut.\n\n${siteBrand.name} / Trafexa Nordic AB`}),signal:AbortSignal.timeout(15000)}, "EMAIL_PROVIDER");
   if(sent.status===429)throw limitedApplicationResponse(sent);
   if(!sent.ok)throw new ApplicationError("EMAIL_PROVIDER_ERROR",503);
   await readEmailReceipt(sent);
