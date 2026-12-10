@@ -559,6 +559,12 @@ Verktyget `scripts/quality/capacity-endurance-readback.mjs` läser både körled
 node scripts/quality/capacity-endurance-readback.mjs "$run_directory" "$charging_revision" "$scenario" "$implementation_sha256"
 ```
 
+Använd `--short-780` för att avstämma det ordinarie kortprovet med 60 sekunders normaltrafik, 600 sekunders topp och 120 sekunders normaltrafik. Återanslutningen pågår under den första minuten efter toppen. Kör med poolerna 6+4, 15 sekunders testtoken, de fyra minutjobben och båda återhämtningsproven för planarbetaren. Verifieraren kräver rårapportens SHA-256 i `final.json` och kontrollerar 198 000 HTTP-anrop, 413 400 telemetriobservationer, noll schemalagda tapp, databasavstämning och 13 slutförda omgångar per jobbflöde.
+
+```sh
+node scripts/quality/capacity-endurance-readback.mjs "$run_directory" "$charging_revision" "$scenario" "$implementation_sha256" --short-780
+```
+
 När körledaren stoppar ett pågående Linux-prov ska den spara stopporsaken och använda `SIGUSR2` efter fasmarkören `CAPACITY_PHASE_START`. Med Docker `--init` och Node som direkt barn, till exempel via `exec node …`, går signalen till lastköraren. `docker kill --signal=USR2 "$container_id"` stoppar schemaläggningen och låter pågående arbete och PostgreSQL-avstämningen avslutas. Rapporten anger `INTERRUPTED` och exitkod 2 för det avbrutna provet. `SIGTERM` och `SIGINT` startar även det inbäddade PostgreSQL-paketets databasstopp och kan ge en tom rapport. En nödgräns före fasmarkören stoppar klustret direkt, eftersom lastfasen ännu inte har startat.
 
 Behåll de yttre minnesreserverna och den befintliga tidsgränsen på 300 sekunder från första stoppsignal. Om samma disponibla container fortfarande kör efter tidsgränsen skickar körledaren `SIGKILL`. Spara båda signalhändelserna, rårapporten och slutstatus på den kvarhållna värdvolymen. Rapporten beskriver en avbruten körning även om all antagen last gick att stämma av.
