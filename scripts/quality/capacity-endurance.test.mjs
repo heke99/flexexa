@@ -369,8 +369,24 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
       route.unexpectedOutcomes += 1;
     }
     const accountedResult = await check(accountedHttpDrop);
-    assert.equal(accountedResult.exit, 0);
+    assert.equal(accountedResult.exit, 2);
+    assert.deepEqual(accountedResult.result.failures, ['HTTP_SCHEDULE_LOSS']);
     assert.equal(accountedResult.result.droppedHttp, 1);
+
+    const admittedHttpError = structuredClone(correct);
+    const admittedSample = admittedHttpError.readSamples[0];
+    for (const route of [admittedSample.routeSamples[0], admittedSample.routeSamplesByPhase.peak[0]]) {
+      route.statuses['200'] -= 1;
+      route.statuses['503'] = 1;
+      route.errorCodes = { AUTH_UNAVAILABLE: 1 };
+      route.expectedOutcomes -= 1;
+      route.unexpectedOutcomes += 1;
+    }
+    const admittedHash = createHash('sha256').update(JSON.stringify(admittedHttpError) + '\n').digest('hex');
+    const admittedResult = await check(admittedHttpError, { reportSha256: admittedHash }, 'concentrated', ['--require-report-sha256']);
+    assert.equal(admittedResult.exit, 0);
+    assert.equal(admittedResult.result.accepted, true);
+    assert.equal(admittedResult.result.droppedHttp, 0);
     const shiftedRoute = structuredClone(correct);
     const shiftedHttp = shiftedRoute.readSamples[0];
     for (const [first, deep] of [shiftedHttp.routeSamples, shiftedHttp.routeSamplesByPhase.peak]) {
@@ -389,8 +405,8 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
       route.statuses['200'] -= delta;
     }
     const invalidRoutes = [
-      ['1,000 deep page requests replaced', shiftedRoute, 'HTTP_ROUTE_SCHEDULE'],
-      ['drop reported on a different route in the total', wrongDropRoute, 'HTTP_ROUTE_RECONCILIATION'],
+      ['1,000 deep page requests replaced', shiftedRoute, ['HTTP_ROUTE_SCHEDULE']],
+      ['drop reported on a different route in the total', wrongDropRoute, ['HTTP_SCHEDULE_LOSS', 'HTTP_ROUTE_RECONCILIATION']],
     ];
     const routeResults = [];
     for (const [label, report] of invalidRoutes) {
@@ -398,7 +414,7 @@ test('full endurance readback verifies HTTP and telemetry admission independentl
       t.diagnostic(JSON.stringify({ label, exit, accepted: result.accepted, failures: result.failures }));
       routeResults.push({ exit, failures: result.failures });
     }
-    assert.deepEqual(routeResults, invalidRoutes.map(([, , failure]) => ({ exit: 2, failures: [failure] })));
+    assert.deepEqual(routeResults, invalidRoutes.map(([, , failures]) => ({ exit: 2, failures })));
     const conflictingHttpMinute = structuredClone(correct);
     const droppedHttpMinute = conflictingHttpMinute.readSamples[0].admissionByScheduledMinute.find(row => row.phase === 'peak');
     droppedHttpMinute.dropped = 37;
