@@ -188,9 +188,15 @@ async function verify() {
   requireCheck(result?.implementationSha256 === implementationSha256, 'IMPLEMENTATION_FINGERPRINT');
   requireCheck(load?.scheduleCompleted === true && http?.scheduledSeconds === duration &&
     telemetry?.scheduledSeconds === duration && load.reconnect?.additionalEvents === reconnect.additionalEvents, 'SCHEDULE');
-  requireCheck(result?.readSamples?.length === 1 && http?.plannedRequests === expectedHttp && http.requests === expectedHttp
-    && isCount(http.admitted) && http.admitted <= expectedHttp && http.finished === http.admitted, 'HTTP_TOTAL');
-  requireCheck(verifiesHttpAdmission(http, httpSchedule), 'HTTP_ADMISSION');
+  const httpTotalsMatch = result?.readSamples?.length === 1 && http?.plannedRequests === expectedHttp && http.requests === expectedHttp
+    && isCount(http.admitted) && http.admitted <= expectedHttp && http.finished === http.admitted;
+  const httpAdmissionMatches = verifiesHttpAdmission(http, httpSchedule);
+  requireCheck(httpTotalsMatch, 'HTTP_TOTAL');
+  requireCheck(httpAdmissionMatches, 'HTTP_ADMISSION');
+  if (httpTotalsMatch && httpAdmissionMatches) {
+    // The generator must admit every scheduled request. Response failures still use the per-route error budget.
+    requireCheck(http.admitted === expectedHttp && Object.keys(http.droppedByScheduledMinute).length === 0, 'HTTP_SCHEDULE_LOSS');
+  }
   const httpThresholds = result?.readThresholdsPassed === true && validRoutes(http?.routeSamples, expectedHttp, http?.admitted)
     && Object.keys(http?.routeSamplesByPhase ?? {}).length === 2
     && Object.keys(http?.admissionByPhase ?? {}).length === 2
