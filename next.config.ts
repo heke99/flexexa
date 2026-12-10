@@ -5,6 +5,8 @@ import { baseContentSecurityPolicy, siteContentSecurityPolicy } from "./src/lib/
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // The campaign gate must see the original query, including Next's navigation parameters.
+  skipProxyUrlNormalize: true,
   async headers() {
     const preview = inspectCustomerPreview(process.env);
     const authOrigin = preview.state === "enabled" ? preview.config.authUrl : null;
