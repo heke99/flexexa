@@ -5,7 +5,8 @@
   "buildCommand": "node scripts/web/production-source.mjs && corepack pnpm@12.3.4 build",
   "git": {
     "deploymentEnabled": {
-      "codex/flexexa-gridex-public-information-redirects": false
+      "codex/flexexa-gridex-public-information-redirects": false,
+      "codex/flexexa-gridex-subscription-sections": false
     }
   },
   "crons": [

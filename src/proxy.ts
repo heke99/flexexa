@@ -3,6 +3,7 @@ import {
   campaignPath, campaignRedirectAllowed, campaignRedirectHeaders, campaignRedirectPath,
   informationRedirectAllowed, informationRedirectPath, informationRedirects,
 } from "./lib/gridex-partner-transition.ts";
+import { gridexSubscriptionHandoffHeaders } from "./lib/gridex-subscription-handoff.ts";
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -18,10 +19,11 @@ export function proxy(request: NextRequest) {
   const entry = informationRedirects.find(candidate => candidate.source === pathname);
   if (entry && informationRedirectAllowed(request, entry)) {
     const internal = new URL(`${informationRedirectPath}/${entry.page}${entry.search}`, request.url);
-    return NextResponse.rewrite(internal, { headers: campaignRedirectHeaders });
+    const headers = entry.page === "laddabonnemang" ? gridexSubscriptionHandoffHeaders : campaignRedirectHeaders;
+    return NextResponse.rewrite(internal, { headers });
   }
 }
 
 export const config = {
-  matcher: ["/partner/gridex", "/partner/gridex/omdirigering", "/ladda", "/energy-wizard", "/gridex-omdirigering/:page*"],
+  matcher: ["/partner/gridex", "/partner/gridex/omdirigering", "/ladda", "/energy-wizard", "/elbilsabonnemang", "/gridex-omdirigering/:page*"],
 };
