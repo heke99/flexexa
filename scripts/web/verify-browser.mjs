@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { canary } from './http-contract.mjs';
 
 export function assertSnapshot(snapshot, width) {
-  assert.equal(snapshot?.title, 'Flexexa — energi i rätt riktning');
+  assert.equal(snapshot?.title, 'Gridex Laddning');
   assert.equal(snapshot?.language, 'sv');
   assert.equal(snapshot?.heading, 'Mer kraft.Mindre friktion.');
   assert.equal(snapshot?.mainCount, 1);

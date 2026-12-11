@@ -37,14 +37,15 @@ try {
   assert.equal(worker.status, 200, 'WEB_SERVICE_WORKER_STATUS');
   assert.match(worker.headers.get('content-type') ?? '', /^(?:text|application)\/javascript\b/i, 'WEB_SERVICE_WORKER_TYPE');
   assert.match(worker.headers.get('cache-control') ?? '', /\bno-cache\b/, 'WEB_SERVICE_WORKER_REVALIDATION');
-  await worker.body?.cancel();
+  assert.match(await worker.text(), /<title>Du är offline \| Gridex Laddning<\/title>/, 'WEB_OFFLINE_TITLE');
   assert.match(html, /<link rel="manifest" href="\/manifest\.webmanifest"[^>]*>/, 'WEB_MANIFEST_LINK');
   assert.match(html, /<link rel="apple-touch-icon" href="\/icon-192\.png"[^>]*>/, 'WEB_APPLE_ICON_LINK');
   const manifestResponse = await request('/manifest.webmanifest');
   assert.equal(manifestResponse.status, 200, 'WEB_MANIFEST_STATUS');
   assert.match(manifestResponse.headers.get('content-type') ?? '', /^application\/manifest\+json\b/i, 'WEB_MANIFEST_CONTENT_TYPE');
   const manifest = await manifestResponse.json();
-  assert.equal(manifest.name, 'Flexexa', 'WEB_MANIFEST_NAME');
+  assert.equal(manifest.name, 'Gridex Laddning', 'WEB_MANIFEST_NAME');
+  assert.equal(manifest.short_name, 'Gridex Laddning', 'WEB_MANIFEST_SHORT_NAME');
   assert.equal(manifest.lang, 'sv', 'WEB_MANIFEST_LOCALE');
   assert.equal(manifest.id, '/', 'WEB_MANIFEST_ID');
   assert.equal(manifest.start_url, '/', 'WEB_MANIFEST_START_URL');
@@ -90,7 +91,9 @@ try {
   for (const [query, expected] of contactInterests) {
     const contact = await request('/kontakt' + query);
     assert.equal(contact.status, 200, 'WEB_CONTACT_ROUTE');
-    const choices = (await contact.text()).match(/<select\b[^>]*\bname="interest"[^>]*>([\s\S]*?)<\/select>/)?.[1];
+    const body = await contact.text();
+    assert.match(body, /href="https:\/\/gridex\.se\/kundservice\/laddning">Kontakta Gridex kundservice<\/a>/, 'WEB_CHARGING_SUPPORT_LINK');
+    const choices = body.match(/<select\b[^>]*\bname="interest"[^>]*>([\s\S]*?)<\/select>/)?.[1];
     const selected = choices?.match(/<option\b[^>]*\bselected(?:="[^"]*")?[^>]*>([^<]*)<\/option>/)?.[1];
     assert.equal(selected, expected, `WEB_CONTACT_DEFAULT_INTEREST ${query || 'empty query'}`);
   }
