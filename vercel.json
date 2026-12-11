@@ -3,6 +3,11 @@
   "framework": "nextjs",
   "installCommand": "corepack pnpm@12.3.4 install --frozen-lockfile --ignore-scripts",
   "buildCommand": "node scripts/web/production-source.mjs && corepack pnpm@12.3.4 build",
+  "git": {
+    "deploymentEnabled": {
+      "codex/flexexa-gridex-public-information-redirects": false
+    }
+  },
   "crons": [
     {
       "path": "/api/internal/application-emails",
