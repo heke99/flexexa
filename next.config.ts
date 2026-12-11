@@ -5,6 +5,8 @@ import { baseContentSecurityPolicy, siteContentSecurityPolicy } from "./src/lib/
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // The /energi Proxy must see the original query and navigation headers.
+  skipProxyUrlNormalize: true,
   async headers() {
     const preview = inspectCustomerPreview(process.env);
     const authOrigin = preview.state === "enabled" ? preview.config.authUrl : null;
