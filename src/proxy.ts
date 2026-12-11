@@ -1,12 +1,27 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { campaignPath, campaignRedirectAllowed, campaignRedirectHeaders, campaignRedirectPath } from "./lib/gridex-partner-transition.ts";
+import {
+  campaignPath, campaignRedirectAllowed, campaignRedirectHeaders, campaignRedirectPath,
+  informationRedirectAllowed, informationRedirectPath, informationRedirects,
+} from "./lib/gridex-partner-transition.ts";
 
 export function proxy(request: NextRequest) {
-  if (request.nextUrl.pathname === campaignRedirectPath) return new Response(null, { status: 404 });
-  if (request.nextUrl.pathname !== campaignPath || !campaignRedirectAllowed(request)) return;
+  const { pathname } = request.nextUrl;
+  if (pathname === campaignRedirectPath || pathname === informationRedirectPath || pathname.startsWith(informationRedirectPath + "/")) {
+    return new Response(null, { status: 404 });
+  }
 
   // Next's Proxy redirect handling strips empty fragments when it formats Location.
-  return NextResponse.rewrite(new URL(campaignRedirectPath, request.url), { headers: campaignRedirectHeaders });
+  if (pathname === campaignPath && campaignRedirectAllowed(request)) {
+    return NextResponse.rewrite(new URL(campaignRedirectPath, request.url), { headers: campaignRedirectHeaders });
+  }
+
+  const entry = informationRedirects.find(candidate => candidate.source === pathname);
+  if (entry && informationRedirectAllowed(request, entry)) {
+    const internal = new URL(`${informationRedirectPath}/${entry.page}${entry.search}`, request.url);
+    return NextResponse.rewrite(internal, { headers: campaignRedirectHeaders });
+  }
 }
 
-export const config = { matcher: ["/partner/gridex", "/partner/gridex/omdirigering"] };
+export const config = {
+  matcher: ["/partner/gridex", "/partner/gridex/omdirigering", "/ladda", "/energy-wizard", "/gridex-omdirigering/:page*"],
+};
