@@ -42,7 +42,7 @@ export function Footer() {
           <p>Trafexa Nordic AB är avtalspart för laddabonnemanget.</p>
         </div>
         <div>
-          <Link href="/elbilsabonnemang">Laddabonnemang</Link>
+          <a href="/elbilsabonnemang">Laddabonnemang</a>
           <Link href="/energy-wizard">Energiguide</Link>
           <Link href="/energi">För företag</Link>
           <a href="https://gridex.se/elavtal">Gridex elavtal</a>

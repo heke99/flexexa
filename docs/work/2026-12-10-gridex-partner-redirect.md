@@ -15,7 +15,9 @@ Lokal verifiering körde Next 16.4.5 med omdirigeringskoden, Flexexas `next.conf
 | `FLEXEXA_GRIDEX_CHARGING_INFO_REDIRECT=true` | `/ladda` utan frågesträng | `https://gridex.se/laddning#` |
 | `FLEXEXA_GRIDEX_ENERGY_GUIDE_REDIRECT=true` | `/energy-wizard?partner=gridex` med exakt den frågesträngen | `https://gridex.se/energiguide?partner=gridex#` |
 
-Båda lägena använder tillfällig 307 utan cache eller referrer och kräver var sin inställning på de båda publika Flexexa-värdarna. Ta bort respektive inställning för att återgå till den gamla sidan. Den vanliga Energiguiden och `/energioptimering` kan öppna det lokala utkastet på den Flexexa-värd och i den flik där det skapades. `/elbilsabonnemang` fortsätter att betjäna befintliga länkar till `#erbjudanden` och `#fragor` fram till ett separat ankarprov. En installerad PWA startar fortsatt på sin ursprungliga `/`.
+Båda lägena använder tillfällig 307 utan cache eller referrer och kräver var sin inställning på de båda publika Flexexa-värdarna. Ta bort respektive inställning för att återgå till den gamla sidan. Den vanliga Energiguiden och `/energioptimering` kan öppna det lokala utkastet på den Flexexa-värd och i den flik där det skapades. En installerad PWA startar fortsatt på sin ursprungliga `/`.
+
+`FLEXEXA_GRIDEX_SUBSCRIPTIONS_REDIRECT=true` aktiverar ett separat prov för `/elbilsabonnemang` utan frågesträng. Webbläsaren öppnar Gridex `/laddning` och behåller `#erbjudanden` eller `#fragor` när det exakta fragmentet finns i den gamla adressen. Övriga fragment går till sidans början. När JavaScript saknas finns länkar till Gridex och den tidigare abonnemangsinformationen på `/elbilsabonnemang?visa=flexexa`. Sidan har `no-store`, `no-referrer` och `noindex, follow`. Ta bort inställningen för att återställa den vanliga abonnemangssidan. Arkivet och den juridiska undersidan ligger kvar på sina befintliga adresser.
 
 Verifiera Gridex målsidor, domäner och navigering i avsedd miljö före växling. Den 11 december 2026 svarade `/laddning` och `/energiguide?partner=gridex` på den publika Gridex-värden med 404.
 

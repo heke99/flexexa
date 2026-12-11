@@ -16,7 +16,7 @@ export default function HomePage() {
             och ladda på anslutna publika stationer. Du väljer själv ditt elavtal.
           </p>
           <div className="actions">
-            <Link className="button primary" href="/elbilsabonnemang">Jämför laddabonnemang <Arrow /></Link>
+            <a className="button primary" href="/elbilsabonnemang">Jämför laddabonnemang <Arrow /></a>
             <a className="text-link" href={customerPortalEntry("konto")}>Till min laddning</a>
           </div>
           {offers?.purchaseAvailable === false && <p className="fine hero-note">{offers.availabilityReason}</p>}

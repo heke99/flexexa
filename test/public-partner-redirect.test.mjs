@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { GET, HEAD } from "../src/app/partner/gridex/omdirigering/route.ts";
 import { GET as informationGet, HEAD as informationHead } from "../src/app/gridex-omdirigering/[page]/route.ts";
@@ -117,4 +118,56 @@ test("laddning and the published energy campaign can be switched independently",
   }
   assert.equal((await informationGet(campaignRequest({ route: "/ladda?token=fixture" }), chargingPage)).status, 404);
   assert.equal((await informationGet(charge, { params: Promise.resolve({ page: "okand" }) })).status, 404);
+});
+
+test("the public subscription handoff preserves only two known section links and supports navigation without Javascript", async t => {
+  const flag = "FLEXEXA_GRIDEX_SUBSCRIPTIONS_REDIRECT";
+  const previous = process.env[flag];
+  t.after(() => {
+    if (previous === undefined) delete process.env[flag];
+    else process.env[flag] = previous;
+  });
+  const page = { params: Promise.resolve({ page: "laddabonnemang" }) };
+  const request = campaignRequest({ route: "/elbilsabonnemang" });
+  for (const disabled of [undefined, "false", "TRUE", " true "]) {
+    if (disabled === undefined) delete process.env[flag];
+    else process.env[flag] = disabled;
+    assert.equal((await informationGet(request, page)).status, 404);
+  }
+
+  process.env[flag] = "true";
+  for (const host of ["flexexa.com", "www.flexexa.com"]) {
+    const reply = await informationGet(campaignRequest({ host, route: "/elbilsabonnemang" }), page);
+    assert.equal(reply.status, 200);
+    assert.equal(reply.headers.get("location"), null);
+    assert.equal(reply.headers.get("cache-control"), "no-store");
+    assert.equal(reply.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(reply.headers.get("set-cookie"), null);
+    assert.equal(reply.headers.get("x-robots-tag"), "noindex, follow");
+    const html = await reply.text();
+    const links = Array.from(html.matchAll(/<a href="([^"]+)"/g), ([, href]) => href);
+    assert.deepEqual(links, [
+      ...["", "#erbjudanden", "#fragor"].map(anchor => `https://gridex.se/laddning${anchor}`),
+      "/elbilsabonnemang?visa=flexexa",
+    ]);
+    const script = html.match(/<script>([\s\S]+?)<\/script>/)?.[1];
+    assert.ok(script);
+    const policy = reply.headers.get("content-security-policy");
+    assert.match(policy, /default-src 'none'/);
+    const digest = createHash("sha256").update(script).digest("base64");
+    assert.ok(policy.includes(`script-src 'sha256-${digest}'`));
+    assert.doesNotMatch(policy, /unsafe-inline/);
+  }
+
+  const head = await informationHead(campaignRequest({ method: "HEAD", route: "/elbilsabonnemang" }), page);
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(head.body, null);
+  for (const options of [
+    { route: "/elbilsabonnemang?token=fixture" }, { route: "/elbilsabonnemang?_rsc=fixture" },
+    { host: "ladda.flexexa.com" }, { host: "flexexa.com.example.invalid" }, { method: "POST" },
+    { extraHeaders: { authorization: "Bearer fixture" } },
+  ]) {
+    assert.equal((await informationGet(campaignRequest({ route: "/elbilsabonnemang", ...options }), page)).status, 404);
+  }
 });

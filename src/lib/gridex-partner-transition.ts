@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 export const campaignPath = "/partner/gridex";
 export const campaignRedirectPath = "/partner/gridex/omdirigering";
 export const informationRedirectPath = "/gridex-omdirigering";
+export const gridexSubscriptionsPath = "https://gridex.se/laddning";
 export const campaignRedirectHeaders = {
   "Cache-Control": "no-store",
   "Referrer-Policy": "no-referrer",
@@ -16,6 +17,10 @@ export const informationRedirects = [
   {
     page: "energiguide", source: "/energy-wizard", search: "?partner=gridex",
     location: "https://gridex.se/energiguide?partner=gridex#", flag: "FLEXEXA_GRIDEX_ENERGY_GUIDE_REDIRECT",
+  },
+  {
+    page: "laddabonnemang", source: "/elbilsabonnemang", search: "",
+    location: gridexSubscriptionsPath, flag: "FLEXEXA_GRIDEX_SUBSCRIPTIONS_REDIRECT",
   },
 ] as const;
 

@@ -33,7 +33,7 @@ export default function ChargePage() {
             </p>
           )}
           <div className="actions">
-            <Link href="/elbilsabonnemang" className="button primary">Jämför laddabonnemangen <Arrow /></Link>
+            <a href="/elbilsabonnemang" className="button primary">Jämför laddabonnemangen <Arrow /></a>
             <Link href="/energioptimering" className="text-link">Kartlägg ditt hem <Arrow /></Link>
           </div>
           {offers && <p className="fine">{offers.availabilityReason}</p>}

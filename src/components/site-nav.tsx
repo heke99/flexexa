@@ -16,8 +16,8 @@ export function SiteNav() {
   return <nav aria-label="Huvudnavigation">
     {links.map(([href, label]) => {
       const current = pathname === href || pathname.startsWith(href + "/") ? "page" : undefined;
-      // A document navigation lets the domain transition respond with its HTTP redirect.
-      return href === "/ladda"
+      // These routes need a document navigation during the domain transition.
+      return href === "/ladda" || href === "/elbilsabonnemang"
         ? <a key={href} href={href} aria-current={current}>{label}</a>
         : <Link key={href} href={href} aria-current={current}>{label}</Link>;
     })}
