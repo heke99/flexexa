@@ -88,6 +88,10 @@ export async function verifyBrowser(base) {
         script: 'return document.querySelector("nav .nav-account")?.getAttribute("href");', args: [],
       });
       assert.equal(accountEntry, '/app/konto', 'WEB_BROWSER_PORTAL_ACCOUNT_LINK');
+      const privacyHeading = await request(`${prefix}/execute/sync`, {
+        script: 'return document.querySelector("#cookie-settings .cookie-dialog-heading .eyebrow")?.textContent;', args: [],
+      });
+      assert.equal(privacyHeading, 'Gridex Laddning / Integritet', 'WEB_BROWSER_COOKIE_DIALOG_BRAND');
       const logs = await request(`${prefix}/se/log`, { type: 'browser' });
       // Asset status is separately enforced by the production HTTP test. This
       // gate checks actual JavaScript/console failures, not a missing favicon.
