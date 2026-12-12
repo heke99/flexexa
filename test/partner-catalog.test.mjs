@@ -46,6 +46,7 @@ test('published OpenAPI parses and describes the current catalogue and immutable
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {partnerLinks} from '../src/domains/partner-offers/catalog.ts';
+import {customerPortalOrderUrl} from '../src/lib/customer-portal-entry.ts';
 import {approvedPublication,readPublicOffers,validatePublicOfferRelease} from '../src/domains/partner-offers/publication.ts';
 import release from '../src/domains/partner-offers/releases/flexexa-partner-offers-2026-11-13-v2.json' with {type:'json'};
 
@@ -81,6 +82,52 @@ test('validated partner links retain their origin, path and only the known query
  for(const invalid of ['gridex%26source=other','gridex#stripe','GRIDEX','https://evil.test','gridex/../other']){
   assert.equal(partnerLinks(invalid),null);
  }
+});
+
+test('public destination switches are independent and preserve accepted contracts', (t) => {
+  const campaign = 'FLEXEXA_GRIDEX_PARTNER_REDIRECT';
+  const guide = 'FLEXEXA_GRIDEX_ENERGY_GUIDE_REDIRECT';
+  const portal = 'GRIDEX_PUBLIC_CHARGING_PORTAL_ORIGIN';
+  for (const key of [campaign, guide, portal]) {
+    const original = process.env[key];
+    t.after(() => {
+      if (original === undefined) delete process.env[key];
+      else process.env[key] = original;
+    });
+    delete process.env[key];
+  }
+  const baseline = partnerLinks('gridex');
+  const published = partnerCatalog('gridex');
+  process.env[campaign] = 'true';
+  const landing = 'https://gridex.se/partner/gridex';
+  assert.deepEqual(partnerLinks('gridex'), { ...baseline, landing });
+  delete process.env[campaign];
+  process.env[guide] = 'true';
+  const energyWizard = 'https://gridex.se/energiguide?partner=gridex';
+  assert.deepEqual(partnerLinks('gridex'), { ...baseline, energyWizard });
+  delete process.env[guide];
+  for (const value of ['https://ladda.gridex.se.invalid', 'http://ladda.gridex.se', 'https://user@ladda.gridex.se', 'https://ladda.gridex.se/?test=1']) {
+    process.env[portal] = value;
+    assert.deepEqual(partnerLinks('gridex'), baseline);
+  }
+  process.env[portal] = 'https://ladda.gridex.se/';
+  const portalLinks = {
+    ...baseline,
+    standalone: 'https://ladda.gridex.se/elbilsabonnemang/laddabonnemang/orderoversikt?partner=gridex',
+    gridex: 'https://ladda.gridex.se/elbilsabonnemang/el-och-laddning?partner=gridex',
+    orders: 'https://ladda.gridex.se/bestallningar?partner=gridex',
+  };
+  assert.deepEqual(partnerLinks('gridex'), portalLinks);
+  process.env[campaign] = process.env[guide] = 'true';
+  assert.deepEqual(partnerCatalog('gridex'), {
+    ...published,
+    landing_url: landing,
+    energy_wizard_url: energyWizard,
+    offers: published.offers.map((offer, index) => ({ ...offer, url: index === 0 ? portalLinks.standalone : portalLinks.gridex })),
+  });
+  assert.ok(published.offers.every(offer => offer.terms_url === 'https://ladda.flexexa.com/terms/privat-2026-11-13-v5.pdf'));
+  const orderId = 'c0e9875b-153e-4058-810f-15e14d7c9c09';
+  assert.equal(customerPortalOrderUrl(orderId), `https://ladda.flexexa.com/bestallningar?order=${orderId}`);
 });
 
 test('approved publication agrees with pinned Commerce terms and policy', {skip:!process.env.COMMERCE_OFFER_SOURCE_DIR},()=>{

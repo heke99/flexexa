@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { partnerCatalog, partnerLinks } from "@/domains/partner-offers/catalog";
 import { formatOfferAmount } from "@/domains/partner-offers/publication";
+import { gridexCampaignGuideUrl } from "@/lib/gridex-partner-transition";
 
 export const metadata = { title: "Ladderbjudanden hos Gridex", robots: { index: false, follow: true } };
 
@@ -19,7 +20,7 @@ export default async function PartnerPage({ params }: { params: Promise<{ partne
       <p className="lead">Behåll ditt elavtal eller kombinera laddabonnemanget med ett elavtal hos Gridex.</p>
       <p className="fine">Länken anger vilken kampanj du kommer från. Rabatt kräver verifierad elleverans. Partnerlänken innehåller enbart kampanjkoden.</p>
       <div className="actions">
-        <a className="button primary" href={catalog.energy_wizard_url}>Hitta mitt energiupplägg</a>
+        <a className="button primary" href={catalog.energy_wizard_url} referrerPolicy={catalog.energy_wizard_url === gridexCampaignGuideUrl ? "no-referrer" : undefined}>Hitta mitt energiupplägg</a>
         <a className="text-link" href={links.orders}>Fortsätt en befintlig beställning</a>
       </div>
       <div className="offer-grid partner-offers">

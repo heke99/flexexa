@@ -1,6 +1,8 @@
 import { approvedPublication, formatOfferAmount, readPublicOffers } from "./publication.ts";
 import { partnerCode } from "./code.ts";
 import { chargingOfferNames } from "./presentation.ts";
+import { publicChargingOfferUrl } from "../../lib/customer-portal-entry.ts";
+import { campaignGuideRedirectFlag, campaignRedirectFlag, gridexCampaignGuideUrl, gridexCampaignUrl } from "../../lib/gridex-partner-transition.ts";
 
 export const catalogVersion = approvedPublication.version;
 export { partnerCode, partnerCodes, type PartnerCode } from "./code.ts";
@@ -8,17 +10,17 @@ export { partnerCode, partnerCodes, type PartnerCode } from "./code.ts";
 export function partnerLinks(code: unknown) {
   const partner = partnerCode(code);
   if (!partner) return null;
-  const attributed = (path: string, origin: string) => {
-    const url = new URL(path, origin);
-    url.search = new URLSearchParams({ partner }).toString();
+  const attributed = (destination: string) => {
+    const url = new URL(destination);
+    url.searchParams.set("partner", partner);
     return url.href;
   };
   return {
-    landing: new URL(`/partner/${partner}`, "https://flexexa.com").href,
-    energyWizard: attributed("/energy-wizard", "https://flexexa.com"),
-    orders: attributed("/bestallningar", "https://ladda.flexexa.com"),
-    standalone: attributed("/elbilsabonnemang/flexexa/orderoversikt", "https://ladda.flexexa.com"),
-    gridex: attributed("/elbilsabonnemang/flexexa-gridex", "https://ladda.flexexa.com"),
+    landing: process.env[campaignRedirectFlag] === "true" ? gridexCampaignUrl : `https://flexexa.com/partner/${partner}`,
+    energyWizard: process.env[campaignGuideRedirectFlag] === "true" ? gridexCampaignGuideUrl : attributed("https://flexexa.com/energy-wizard"),
+    orders: attributed(publicChargingOfferUrl("existingOrders")),
+    standalone: attributed(publicChargingOfferUrl("standaloneOverview")),
+    gridex: attributed(publicChargingOfferUrl("combined")),
   };
 }
 

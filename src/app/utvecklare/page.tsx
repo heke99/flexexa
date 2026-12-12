@@ -1,7 +1,9 @@
 import { customerPortalEntry } from "@/lib/customer-portal-entry";
 import { partnerLinks } from "@/domains/partner-offers/catalog";
+import { gridexCampaignGuideUrl, gridexCampaignUrl } from "@/lib/gridex-partner-transition";
 
 export const metadata = { title: "Partner-API för erbjudanden" };
+export const dynamic = "force-dynamic";
 
 const cataloguePath = "/api/v1/partners/gridex/offers";
 const example = `const response = await fetch("${cataloguePath}");
@@ -36,8 +38,8 @@ export default function DeveloperPage() {
         <h2>Låt kunden fortsätta</h2>
         <p>Öppna landningslänken i webbläsaren. Kunden kan jämföra erbjudandena, kartlägga hemmet och logga in i kundportalen. Skicka inga personuppgifter, profiler eller autentiseringstokens i länken.</p>
         <div className="actions">
-          <a className="button primary" href={links.landing}>Prova kundresan</a>
-          <a className="button" href={links.energyWizard}>Öppna energiguiden</a>
+          <a className="button primary" href={links.landing} referrerPolicy={links.landing === gridexCampaignUrl ? "no-referrer" : undefined}>Prova kundresan</a>
+          <a className="button" href={links.energyWizard} referrerPolicy={links.energyWizard === gridexCampaignGuideUrl ? "no-referrer" : undefined}>Öppna energiguiden</a>
         </div>
       </section>
 
