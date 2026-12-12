@@ -17,7 +17,7 @@ export function SiteNav() {
     {links.map(([href, label]) => {
       const current = pathname === href || pathname.startsWith(href + "/") ? "page" : undefined;
       // A document navigation can follow the opt-in redirect to Gridex.
-      return href === "/energi"
+      return href === "/energi" || href === "/ladda" || href === "/elbilsabonnemang"
         ? <a key={href} href={href} aria-current={current}>{label}</a>
         : <Link key={href} href={href} aria-current={current}>{label}</Link>;
     })}

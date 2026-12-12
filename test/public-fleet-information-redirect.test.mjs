@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { NextRequest } from "next/server.js";
 import { config, proxy } from "../src/proxy.ts";
+import { GET, HEAD } from "../src/app/gridex-omdirigering/[page]/route.ts";
 import { assessProfile, emptyProfile } from "../src/domains/energy-wizard/assessment.ts";
 
 const flag = "FLEXEXA_GRIDEX_FLEET_INFO_REDIRECT";
@@ -9,14 +10,14 @@ const location = "https://gridex.se/foretag/flottladdning#main-content";
 const request = ({ path = "/energi", host = "flexexa.com", method = "GET", headers = {} } = {}) =>
   new NextRequest("https://flexexa.com" + path, { method, headers: { host, ...headers } });
 
-test("only exact opted-in document requests reach the fixed Gridex fleet destination", t => {
+test("only exact opted-in document requests reach the fixed Gridex fleet destination", async t => {
   const previous = process.env[flag];
   t.after(() => {
     if (previous === undefined) delete process.env[flag];
     else process.env[flag] = previous;
   });
 
-  assert.equal(config.matcher, "/energi");
+  assert.ok(config.matcher.includes("/energi"));
   delete process.env[flag];
   assert.equal(proxy(request()), undefined);
   for (const value of ["false", "TRUE", "1", " true "]) {
@@ -27,7 +28,11 @@ test("only exact opted-in document requests reach the fixed Gridex fleet destina
   process.env[flag] = "true";
   for (const host of ["flexexa.com", "www.flexexa.com"]) {
     for (const method of ["GET", "HEAD"]) {
-      const response = proxy(request({ host, method }));
+      const rewrote = proxy(request({ host, method }));
+      const internal = new URL(rewrote.headers.get("x-middleware-rewrite"));
+      assert.equal(internal.pathname, "/gridex-omdirigering/flottladdning");
+      const response = await (method === "HEAD" ? HEAD : GET)(new NextRequest(internal, { method, headers: { host } }),
+        { params: Promise.resolve({ page: "flottladdning" }) });
       assert.equal(response.status, 307);
       assert.equal(response.headers.get("location"), location);
       assert.equal(response.headers.get("cache-control"), "no-store");
@@ -55,6 +60,7 @@ test("only exact opted-in document requests reach the fixed Gridex fleet destina
     { method: "OPTIONS" },
     { headers: { authorization: "Bearer fixture" } },
     { headers: { authorization: "" } },
+    { headers: { "sec-fetch-mode": "cors" } },
     { headers: { rsc: "1" } },
     { headers: { "next-router-prefetch": "1" } },
     { headers: { "next-router-segment-prefetch": "/_tree" } },

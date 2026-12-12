@@ -53,8 +53,8 @@ export function Footer() {
         <div>
           <span className="eyebrow">UTFORSKA</span>
           <a href="/energi">För företag</a>
-          <Link href="/ladda">För bilförare</Link>
-          <Link href="/elbilsabonnemang">Elbilsabonnemang</Link>
+          <a href="/ladda">För bilförare</a>
+          <a href="/elbilsabonnemang">Elbilsabonnemang</a>
           <Link href="/energioptimering">Energioptimering</Link>
           <Link href="/app">Ladddemo</Link>
         </div>
@@ -62,7 +62,7 @@ export function Footer() {
           <span className="eyebrow">KONTAKT</span>
           <a href={siteBrand.chargingSupportUrl}>Gridex kundservice</a>
           <Link href="/kontakt">Partnerdialog</Link>
-          <Link href="/utvecklare">Partner-API</Link>
+          <a href="/utvecklare">Partner-API</a>
         </div>
       </div>
       <div className="wrap footer-bottom">
