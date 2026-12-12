@@ -1,5 +1,6 @@
 import { approvedPublication, formatOfferAmount, readPublicOffers } from "./publication.ts";
 import { partnerCode } from "./code.ts";
+import { chargingOfferNames } from "./presentation.ts";
 
 export const catalogVersion = approvedPublication.version;
 export { partnerCode, partnerCodes, type PartnerCode } from "./code.ts";
@@ -50,10 +51,10 @@ export function partnerCatalog(code: unknown, now = new Date()) {
     landing_url: links.landing,
     energy_wizard_url: links.energyWizard,
     offers: [
-      { ...offer, id: "flexexa", name: "Flexexa", amount_minor: release.standardAmountMinor,
+      { ...offer, id: "flexexa", name: chargingOfferNames.standalone, amount_minor: release.standardAmountMinor,
         price_condition: "Behåll ditt nuvarande elavtal.", url: links.standalone },
-      { ...offer, id: "flexexa-gridex", name: "Flexexa med Gridex", amount_minor: release.gridexAmountMinor,
-        price_condition: `Priset för Flexexa gäller endast under bekräftad rabattgrundande elleverans från Gridex. Ordinarie pris ${formatOfferAmount(release.standardAmountMinor)} kr/månad. Gridex elavtal och avgifter faktureras separat.`,
+      { ...offer, id: "flexexa-gridex", name: chargingOfferNames.withElectricity, amount_minor: release.gridexAmountMinor,
+        price_condition: `Rabattpriset gäller endast under bekräftad rabattgrundande elleverans från Gridex. Ordinarie pris ${formatOfferAmount(release.standardAmountMinor)} kr/månad. Gridex elavtal och avgifter faktureras separat.`,
         url: links.gridex },
     ],
   };
