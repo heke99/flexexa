@@ -56,7 +56,7 @@ export function partnerCatalog(code: unknown, now = new Date()) {
       { ...offer, id: "flexexa", name: chargingOfferNames.standalone, amount_minor: release.standardAmountMinor,
         price_condition: "Behåll ditt nuvarande elavtal.", url: links.standalone },
       { ...offer, id: "flexexa-gridex", name: chargingOfferNames.withElectricity, amount_minor: release.gridexAmountMinor,
-        price_condition: `Rabattpriset gäller endast under bekräftad rabattgrundande elleverans från Gridex. Ordinarie pris ${formatOfferAmount(release.standardAmountMinor)} kr/månad. Gridex elavtal och avgifter faktureras separat.`,
+        price_condition: `Rabatten gäller endast under bekräftad rabattgrundande elleverans från Gridex. Ordinarie pris ${formatOfferAmount(release.standardAmountMinor)} kr/månad. Gridex elavtal och avgifter faktureras separat.`,
         url: links.gridex },
     ],
   };

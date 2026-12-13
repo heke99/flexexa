@@ -15,7 +15,7 @@ test('unknown or injected partners cannot mint redirect URLs or claim eligibilit
 // This catches malformed documentation and fields added to the live catalogue
 // without a consumable schema for partner apps.
 import {readFile} from 'node:fs/promises';
-test('published OpenAPI parses and describes the current catalogue and immutable v5 terms',async()=>{
+test('published OpenAPI parses and describes the current catalogue and immutable v6 terms',async()=>{
  const doc=JSON.parse(await readFile(new URL('../public/openapi/partner-offers-v1.json',import.meta.url),'utf8'));
  assert.equal(doc.openapi,'3.1.0');assert.equal(doc.servers[0].url,'https://www.flexexa.com');assert.deepEqual(doc.security,[]);
  const response=doc.paths['/api/v1/partners/{partner}/offers'].get.responses['200'];
@@ -48,15 +48,16 @@ import {execFileSync} from 'node:child_process';
 import {partnerLinks} from '../src/domains/partner-offers/catalog.ts';
 import {customerPortalOrderUrl} from '../src/lib/customer-portal-entry.ts';
 import {approvedPublication,readPublicOffers,validatePublicOfferRelease} from '../src/domains/partner-offers/publication.ts';
-import release from '../src/domains/partner-offers/releases/flexexa-partner-offers-2026-11-13-v2.json' with {type:'json'};
+import release from '../src/domains/partner-offers/releases/flexexa-partner-offers-2026-12-11-v3.json' with {type:'json'};
 
 test('public offers require an approved, current Commerce release and retain approved purchase closure',()=>{
- const before=new Date('2026-11-12T22:59:59Z'),effective=new Date('2026-11-12T23:00:00Z');
+ const before=new Date('2026-12-10T22:59:59Z'),effective=new Date('2026-12-10T23:00:00Z');
  assert.equal(readPublicOffers(before),null);
  assert.equal(partnerCatalog('gridex',before),null);
  assert.equal(readPublicOffers(effective).initialMinimumMinor,332000);
  assert.equal(readPublicOffers(effective).gridexAmountMinor,157000);
  assert.equal(readPublicOffers(effective).purchaseAvailable,false);
+ assert.equal(readPublicOffers(effective).termsUrl,'https://ladda.gridex.se/terms/privat-2026-12-11-v6.pdf');
  assert.equal(validatePublicOfferRelease({...release,standardAmountMinor:166001},approvedPublication,effective),null);
  const matchingPointer=value=>({version:value.version,sha256:createHash('sha256').update(JSON.stringify(value)).digest('hex')});
  for(const changes of [
@@ -125,7 +126,7 @@ test('public destination switches are independent and preserve accepted contract
     energy_wizard_url: energyWizard,
     offers: published.offers.map((offer, index) => ({ ...offer, url: index === 0 ? portalLinks.standalone : portalLinks.gridex })),
   });
-  assert.ok(published.offers.every(offer => offer.terms_url === 'https://ladda.flexexa.com/terms/privat-2026-11-13-v5.pdf'));
+  assert.ok(published.offers.every(offer => offer.terms_url === 'https://ladda.gridex.se/terms/privat-2026-12-11-v6.pdf'));
   const orderId = 'c0e9875b-153e-4058-810f-15e14d7c9c09';
   assert.equal(customerPortalOrderUrl(orderId), `https://ladda.flexexa.com/bestallningar?order=${orderId}`);
 });
@@ -133,9 +134,11 @@ test('public destination switches are independent and preserve accepted contract
 test('approved publication agrees with pinned Commerce terms and policy', {skip:!process.env.COMMERCE_OFFER_SOURCE_DIR},()=>{
  const source=process.env.COMMERCE_OFFER_SOURCE_DIR;
  const read=path=>execFileSync('git',['-C',source,'show',release.commerceRevision+':'+path],{encoding:'utf8'});
- const terms=read('docs/web/private-terms-2026-11-13-v5-sv.md');
- const policy=JSON.parse(read('docs/web/private-contract-policy-v5.json'));
+ const terms=read('docs/web/private-terms-2026-12-11-v6-sv.md');
+ const policy=JSON.parse(read('docs/web/private-contract-policy-v6.json'));
  assert.equal(release.termsVersion,policy.version);
+ assert.equal(release.termsOrigin,'https://ladda.gridex.se');
+ assert.equal(createHash('sha256').update(execFileSync('git',['-C',source,'show',release.commerceRevision+':web/public'+policy.terms_document.path])).digest('hex'),policy.terms_document.sha256);
  assert.equal(release.initialBindingMonths,policy.initial_binding_months);
  assert.equal(release.renewalBindingMonths,policy.renewal_months);
  assert.equal(release.noticeMonths,policy.notice_months);

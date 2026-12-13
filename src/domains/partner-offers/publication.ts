@@ -1,14 +1,16 @@
 import { createHash } from "node:crypto";
-import release from "./releases/flexexa-partner-offers-2026-11-13-v2.json" with { type: "json" };
+import release from "./releases/flexexa-partner-offers-2026-12-11-v3.json" with { type: "json" };
 
-type OfferRelease = typeof release;
+type OfferRelease = Omit<typeof release, "termsOrigin"> & { termsOrigin?: string };
 type Publication = { version: string; sha256: string };
+const legacyTermsOrigin = "https://ladda.flexexa.com";
+const termsOrigins = new Set([legacyTermsOrigin, "https://ladda.gridex.se"]);
 
 // Publishing a new price requires selecting a new approved snapshot. Existing
 // release artifacts and Commerce terms stay available at their original paths.
 export const approvedPublication = {
-  version: "flexexa-partner-offers-2026-11-13-v2",
-  sha256: "72d7bc661d885c2126fd3e039537a6256bb01ceaa08f4cefee76eaec79836afb",
+  version: "flexexa-partner-offers-2026-12-11-v3",
+  sha256: "85a337a37eaaa8a131b3a80598e301a3889aef7127858a971b382e1b7539267d",
 } as const;
 
 const stockholmsDate = new Intl.DateTimeFormat("sv-SE", {
@@ -27,6 +29,7 @@ export function validatePublicOfferRelease(value: unknown, publication: Publicat
     || !date(effectiveFrom) || effectiveFrom > stockholmsDate.format(now)
     || typeof commerceRevision !== "string" || !/^[a-f0-9]{40}$/.test(commerceRevision)
     || typeof termsVersion !== "string" || !/^privat-\d{4}-\d{2}-\d{2}-v[1-9]\d*$/.test(termsVersion)
+    || (candidate.termsOrigin !== undefined && !termsOrigins.has(candidate.termsOrigin))
     || !positiveInteger(standardAmountMinor) || !positiveInteger(gridexDiscountMinor) || gridexDiscountMinor >= standardAmountMinor
     || !positiveInteger(initialBindingMonths) || !Number.isSafeInteger(standardAmountMinor * initialBindingMonths)
     || !positiveInteger(renewalBindingMonths) || !positiveInteger(noticeMonths)
@@ -49,7 +52,7 @@ export function readPublicOffers(now = new Date()) {
     ...approved,
     gridexAmountMinor: approved.standardAmountMinor - approved.gridexDiscountMinor,
     initialMinimumMinor: approved.standardAmountMinor * approved.initialBindingMonths,
-    termsUrl: new URL(`/terms/${approved.termsVersion}.pdf`, "https://ladda.flexexa.com").href,
+    termsUrl: new URL(`/terms/${approved.termsVersion}.pdf`, approved.termsOrigin ?? legacyTermsOrigin).href,
   };
 }
 
