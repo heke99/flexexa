@@ -14,10 +14,13 @@ const links = [
 export function SiteNav() {
   const pathname = usePathname();
   return <nav aria-label="Huvudnavigation">
-    {links.map(([href, label]) => <Link key={href} href={href}
-      aria-current={pathname === href || pathname.startsWith(href + "/") ? "page" : undefined}>
-      {label}
-    </Link>)}
+    {links.map(([href, label]) => {
+      const current = pathname === href || pathname.startsWith(href + "/") ? "page" : undefined;
+      // A document navigation can follow the opt-in redirect to Gridex.
+      return href === "/energi"
+        ? <a key={href} href={href} aria-current={current}>{label}</a>
+        : <Link key={href} href={href} aria-current={current}>{label}</Link>;
+    })}
     <a href={customerPortalEntry("konto")} className="nav-account">Mitt konto</a>
   </nav>;
 }
