@@ -1,12 +1,20 @@
-import { isCustomerResourceId } from "./customer-accounts";
+import { isCustomerResourceId } from "./customer-accounts.ts";
 
 const portalOrigin = "https://ladda.flexexa.com";
+const gridexPortalOrigin = "https://ladda.gridex.se";
 const destinations = {
   konto: "/",
   produkter: "/produkter",
   bestallningar: "/bestallningar",
   foretagsbestallningar: "/foretag/order",
   laddhistorik: "/historik",
+} as const;
+const publicOfferDestinations = {
+  standalone: { legacy: "/elbilsabonnemang/flexexa", gridex: "/elbilsabonnemang/laddabonnemang" },
+  standaloneOverview: { legacy: "/elbilsabonnemang/flexexa/orderoversikt", gridex: "/elbilsabonnemang/laddabonnemang/orderoversikt" },
+  combined: { legacy: "/elbilsabonnemang/flexexa-gridex", gridex: "/elbilsabonnemang/el-och-laddning" },
+  orders: { legacy: "/elbilsabonnemang", gridex: destinations.bestallningar },
+  existingOrders: { legacy: destinations.bestallningar, gridex: destinations.bestallningar },
 } as const;
 
 type PortalEntry = keyof typeof destinations;
@@ -17,6 +25,13 @@ export function customerPortalEntry(entry: PortalEntry) {
 
 export function customerPortalUrl(entry: PortalEntry) {
   return new URL(destinations[entry], portalOrigin).href;
+}
+
+export function publicChargingOfferUrl(entry: keyof typeof publicOfferDestinations) {
+  const configured = process.env.GRIDEX_PUBLIC_CHARGING_PORTAL_ORIGIN;
+  const useGridex = configured === gridexPortalOrigin || configured === `${gridexPortalOrigin}/`;
+  const paths = publicOfferDestinations[entry];
+  return new URL(useGridex ? paths.gridex : paths.legacy, useGridex ? gridexPortalOrigin : portalOrigin).href;
 }
 
 export function customerPortalOrderUrl(orderId: string) {

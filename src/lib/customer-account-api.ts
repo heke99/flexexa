@@ -5,7 +5,7 @@ import { customerSandboxGlobalLogoutEnabled, inspectCustomerPreview } from "@/li
 import { isCustomerResourceId } from "@/lib/customer-accounts";
 import type { RequestedProductKey } from "@/lib/customer-product-access";
 import { JsonRequestError, readBoundedJson } from "@/lib/bounded-json-request";
-import { isPrivacyRequestKind, personalProfileExport, privacyReceipt, privacyStatusList, type PrivacyRequestKind } from "@/lib/customer-privacy";
+import { customerAccountExportFilename, isPrivacyRequestKind, personalProfileExport, privacyReceipt, privacyStatusList, type PrivacyRequestKind } from "@/lib/customer-privacy";
 import type { CustomerVehicleListPath } from "@/lib/customer-vehicles";
 import type { CustomerSessionListPath } from "@/lib/customer-sessions";
 
@@ -131,7 +131,7 @@ export async function writeCustomerPrivacy(request: Request, accountId: string, 
     },
   });
   if (isExport && response.ok) {
-    response.headers.set("Content-Disposition", 'attachment; filename="flexexa-kontouppgifter.json"');
+    response.headers.set("Content-Disposition", `attachment; filename="${customerAccountExportFilename}"`);
   }
   return response;
 }

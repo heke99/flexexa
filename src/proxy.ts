@@ -1,28 +1,32 @@
-import type { NextRequest } from "next/server";
+import { NextResponse, type NextRequest } from "next/server.js";
+import {
+  campaignPath, campaignRedirectAllowed, campaignRedirectHeaders, campaignRedirectPath,
+  informationRedirectAllowed, informationRedirectPath, informationRedirects,
+} from "./lib/gridex-partner-transition.ts";
+import { gridexSectionHandoff } from "./lib/gridex-section-handoff.ts";
 
 export function proxy(request: NextRequest) {
-  if (
-    process.env.FLEXEXA_GRIDEX_FLEET_INFO_REDIRECT !== "true" ||
-    (request.method !== "GET" && request.method !== "HEAD") ||
-    request.nextUrl.pathname !== "/energi" ||
-    request.nextUrl.search !== "" ||
-    request.headers.has("authorization") ||
-    request.headers.has("rsc") ||
-    request.headers.has("next-router-prefetch") ||
-    request.headers.has("next-router-segment-prefetch")
-  ) return;
+  const { pathname } = request.nextUrl;
+  if (pathname === campaignRedirectPath || pathname === informationRedirectPath || pathname.startsWith(informationRedirectPath + "/")) {
+    return new Response(null, { status: 404 });
+  }
 
-  const host = request.headers.get("host")?.toLowerCase();
-  if (host !== "flexexa.com" && host !== "www.flexexa.com") return;
+  // Next's Proxy redirect handling strips empty fragments when it formats Location.
+  if (pathname === campaignPath && campaignRedirectAllowed(request)) {
+    return NextResponse.rewrite(new URL(campaignRedirectPath, request.url), { headers: campaignRedirectHeaders });
+  }
 
-  return new Response(null, {
-    status: 307,
-    headers: {
-      "Location": "https://gridex.se/foretag/flottladdning#main-content",
-      "Cache-Control": "no-store",
-      "Referrer-Policy": "no-referrer",
-    },
-  });
+  const entry = informationRedirects.find(candidate => candidate.source === pathname);
+  if (entry && informationRedirectAllowed(request, entry)) {
+    const internal = new URL(`${informationRedirectPath}/${entry.page}${entry.search}`, request.url);
+    const headers = gridexSectionHandoff(entry.page)?.headers ?? campaignRedirectHeaders;
+    return NextResponse.rewrite(internal, { headers });
+  }
 }
 
-export const config = { matcher: "/energi" };
+export const config = {
+  matcher: [
+    "/partner/gridex", "/partner/gridex/omdirigering", "/ladda", "/energy-wizard", "/elbilsabonnemang",
+    "/energi", "/utvecklare", "/energy-wizard/planering", "/gridex-omdirigering/:page*",
+  ],
+};
