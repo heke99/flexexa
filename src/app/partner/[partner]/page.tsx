@@ -32,11 +32,11 @@ export default async function PartnerPage({ params }: { params: Promise<{ partne
             <p>{offer.price_condition}</p>
             <p>Nya avtal har {offer.renewal_binding_months} månaders bindningstid i taget och {offer.notice_months} kalendermånads uppsägningstid. Tjänsten fortsätter till bekräftat slutdatum.</p>
             <p className="launch-status">{offer.availability_reason}</p>
-            <a className="button primary" href={offer.url}>Se villkor och nästa steg</a>
+            <a className="button primary" href={offer.purchase_available ? offer.url : offer.terms_url}>{offer.purchase_available ? "Till erbjudandet" : "Läs villkoren"}</a>
           </article>
         ))}
       </div>
-      <p className="fine">Jämför erbjudandena här och granska aktuella villkor i kundportalen när köp är tillgängliga.</p>
+      <p className="fine">Jämför erbjudandena och läs de publicerade villkoren här.</p>
     </main>
   );
 }
