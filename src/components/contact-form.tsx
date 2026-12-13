@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { siteBrand } from "@/lib/site-brand";
 
@@ -18,7 +19,7 @@ export function ContactForm({ interest }: { interest: "Partnerskap" | "Smart ene
       "",
       String(data.get("message")),
     ].join("\n");
-    const url = `mailto:support@gridex.se?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    const url = `mailto:${siteBrand.supportEmail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
     setDraftUrl(url);
     window.open(url, "_blank", "noopener");
   }
@@ -40,7 +41,7 @@ export function ContactForm({ interest }: { interest: "Partnerskap" | "Smart ene
       </select></label>
       <label>Meddelande<textarea name="message" rows={5} required maxLength={3000} /></label>
       <p className="fine">Formuläret förbereder ett mejl i ditt mejlprogram. Inget skickas eller sparas av webbplatsen. Undvik känsliga personuppgifter.</p>
-      <p className="fine legal-note">Läs hur Gridex hanterar personuppgifter i <a href="https://gridex.se/integritetspolicy">integritetspolicyn</a>. En kontaktförfrågan är ingen beställning.</p>
+      <p className="fine legal-note">Läs hur Trafexa Nordic AB hanterar personuppgifter i <Link href="/integritet">integritetsinformationen för Gridex Laddning</Link>. En kontaktförfrågan är ingen beställning.</p>
       <button className="button primary" type="submit">Förbered mejl <span aria-hidden="true">↗</span></button>
       {draftUrl && <p className="form-status" role="status">Ditt mejlprogram har ombetts öppna ett utkast. Skicka det därifrån. Om inget öppnades kan du <a href={draftUrl} target="_blank" rel="noopener">öppna ett mejlutkast</a>.</p>}
     </form>
