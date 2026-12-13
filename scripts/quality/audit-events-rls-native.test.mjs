@@ -233,6 +233,28 @@ test('F-06 audit policy consolidation preserves two tenant and platform authorit
     /Unexpected Flexexa audit-read helper or append-only trigger/);
   await assert.rejects(scope('apply', false, () => db.query('GRANT EXECUTE ON FUNCTION private.flexexa_current_policy_admin() TO anon')),
     /Unexpected Flexexa audit-read helper or append-only trigger/);
+  await t.test('managed ACL pair allows apply and revert, mixed ACLs fail closed', async () => {
+    const table = 'REVOKE SELECT, INSERT, UPDATE, DELETE ON public.audit_events FROM service_role';
+    const helper = 'REVOKE EXECUTE ON FUNCTION private.flexexa_has_permission(uuid,text) FROM service_role';
+    for (const drift of [table, helper]) {
+      await assert.rejects(scope('apply', false, () => db.query(drift)),
+        /Unexpected Flexexa audit-read helper or append-only trigger/);
+    }
+    await tx(false, async () => {
+      await db.query(table);
+      await db.query(helper);
+      const managed = await databaseState();
+      await db.query("SELECT set_config('flexexa.audit_policy_action','apply',true)");
+      await db.query(candidate);
+      assert.equal((await catalog()).length, 1);
+      assert.deepEqual(await databaseState(), managed);
+      await db.query("SELECT set_config('flexexa.audit_policy_action','revert',true)");
+      await db.query(candidate);
+      assert.deepEqual(await catalog(), original);
+      assert.deepEqual(await databaseState(), managed);
+    });
+    assert.deepEqual(await databaseState(), intact);
+  });
   await scope('apply', false);
   assert.deepEqual(await catalog(), original);
   await scope('apply', true);

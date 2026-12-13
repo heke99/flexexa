@@ -9,6 +9,7 @@ DECLARE
   merged_filter constant text := format('(%s OR %s)', tenant_filter, platform_filter);
   actual jsonb;
   expected jsonb;
+  permission_helper_acl text;
 BEGIN
   IF operation IS NULL OR operation NOT IN ('apply', 'revert') THEN
     RAISE EXCEPTION 'Unknown Flexexa audit-read policy action';
@@ -17,13 +18,19 @@ BEGIN
   PERFORM set_config('search_path', 'pg_catalog', true);
   LOCK TABLE public.audit_events IN ACCESS EXCLUSIVE MODE;
 
-  IF NOT EXISTS (
-    SELECT FROM pg_class
-    WHERE oid = 'public.audit_events'::regclass AND relkind = 'r' AND relrowsecurity AND NOT relforcerowsecurity
-      AND pg_get_userbyid(relowner) = 'postgres'
-      AND relacl @> '{postgres=arwdDxtm/postgres,service_role=arwdDxtm/postgres,authenticated=r/postgres}'::aclitem[]
-      AND cardinality(relacl) = 3
-  ) OR EXISTS (
+  -- The hosted schema and the local rehearsal have different service-role grants.
+  -- Require one complete, known table/helper ACL pair before changing policies.
+  SELECT CASE
+    WHEN relacl @> '{postgres=arwdDxtm/postgres,service_role=arwdDxtm/postgres,authenticated=r/postgres}'::aclitem[]
+      THEN '{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}'
+    WHEN relacl @> '{postgres=arwdDxtm/postgres,service_role=Dxtm/postgres,authenticated=r/postgres}'::aclitem[]
+      THEN '{postgres=X/postgres,authenticated=X/postgres}'
+  END INTO permission_helper_acl
+  FROM pg_class
+  WHERE oid = 'public.audit_events'::regclass AND relkind = 'r' AND relrowsecurity AND NOT relforcerowsecurity
+    AND pg_get_userbyid(relowner) = 'postgres'
+    AND cardinality(relacl) = 3;
+  IF permission_helper_acl IS NULL OR EXISTS (
     SELECT FROM pg_attribute
     WHERE attrelid = 'public.audit_events'::regclass AND attnum > 0 AND NOT attisdropped AND attacl IS NOT NULL
   ) OR NOT EXISTS (
@@ -42,7 +49,7 @@ BEGIN
 
   IF EXISTS (
     SELECT FROM (VALUES
-      ('private.flexexa_has_permission(uuid,text)', '079cf67bfbdaf55aee8d9dd9252f2849', 's', true, '{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}'),
+      ('private.flexexa_has_permission(uuid,text)', '079cf67bfbdaf55aee8d9dd9252f2849', 's', true, permission_helper_acl),
       ('private.flexexa_has_permission_at(uuid,text,timestamp with time zone)', '23f2501a94e6add42d541ea03084e11f', 's', true, '{postgres=X/postgres}'),
       ('private.flexexa_current_membership_id_at(uuid,timestamp with time zone)', '384a16d42ac52f40926e28483477961f', 's', true, '{postgres=X/postgres}'),
       ('private.flexexa_canonical_permission(text)', 'da562423c6600170ebf4a2fa27d7ea0b', 's', false, '{postgres=X/postgres,authenticated=X/postgres}'),
