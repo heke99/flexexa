@@ -1,0 +1,19 @@
+{
+  "version": "flexexa-partner-offers-2026-12-11-v3",
+  "effectiveFrom": "2026-12-11",
+  "commerceRevision": "af838a7f513d485d776633212a61c44f50c22dcf",
+  "termsVersion": "privat-2026-12-11-v6",
+  "termsOrigin": "https://ladda.gridex.se",
+  "standardAmountMinor": 166000,
+  "gridexDiscountMinor": 9000,
+  "gridexDiscountCondition": "confirmed_active_qualifying_supply",
+  "currency": "SEK",
+  "vatIncluded": true,
+  "interval": "month",
+  "initialBindingMonths": 2,
+  "renewalBindingMonths": 2,
+  "noticeMonths": 1,
+  "calendarTimezone": "Europe/Stockholm",
+  "purchaseAvailable": false,
+  "availabilityReason": "Nya köp är inte öppna ännu."
+}
