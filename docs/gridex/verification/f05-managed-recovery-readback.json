@@ -1,0 +1,20 @@
+{
+  "checkedAt": "2026-12-13T16:35:12.642908+00:00",
+  "project": "gridex-commerce-pilot",
+  "recipient": "Resend delivery simulator",
+  "authRecoverHttp": 200,
+  "errorCode": null,
+  "recipientNotAuthorized": false,
+  "recoveryTimestampRecorded": true,
+  "recoveryTokenRecorded": true,
+  "authRecoveryLogged": true,
+  "resendReceiptFound": false,
+  "resendAccountsChecked": 2,
+  "realInboxAvailableInConnectedAccount": false,
+  "deliveryAcceptancePassed": false,
+  "cleanup": {
+    "users": 0,
+    "identities": 0,
+    "sessions": 0
+  }
+}

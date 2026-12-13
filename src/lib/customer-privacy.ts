@@ -2,6 +2,8 @@ import { isCustomerResourceId } from "./customer-accounts.ts";
 
 export type PrivacyRequestKind = "access" | "erasure";
 
+export const customerAccountExportFilename = "gridex-kontouppgifter.json";
+
 export function isPrivacyRequestKind(kind: unknown): kind is PrivacyRequestKind {
   return kind === "access" || kind === "erasure";
 }

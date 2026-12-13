@@ -1,0 +1,83 @@
+{
+  "time": "2026-12-13T18:36:18.154338+00:00",
+  "results": [
+    {
+      "resolver": "dns.google/resolve",
+      "item": "resend._domainkey TXT",
+      "status": 0,
+      "count": 1,
+      "matches": true
+    },
+    {
+      "resolver": "dns.google/resolve",
+      "item": "send MX",
+      "status": 0,
+      "count": 1,
+      "records": [
+        "20 feedback-smtp.eu-west-1.amazonses.com"
+      ],
+      "exact": false,
+      "matches": true
+    },
+    {
+      "resolver": "dns.google/resolve",
+      "item": "send TXT",
+      "status": 0,
+      "count": 1,
+      "matches": true
+    },
+    {
+      "resolver": "dns.google/resolve",
+      "item": "mail CNAME",
+      "status": 0,
+      "count": 1,
+      "matches": true
+    },
+    {
+      "resolver": "dns.google/resolve",
+      "item": "_dmarc TXT",
+      "status": 0,
+      "count": 1,
+      "matches": true
+    },
+    {
+      "resolver": "cloudflare-dns.com/dns-query",
+      "item": "resend._domainkey TXT",
+      "status": 0,
+      "count": 1,
+      "matches": true
+    },
+    {
+      "resolver": "cloudflare-dns.com/dns-query",
+      "item": "send MX",
+      "status": 0,
+      "count": 1,
+      "records": [
+        "20 feedback-smtp.eu-west-1.amazonses.com"
+      ],
+      "exact": false,
+      "matches": true
+    },
+    {
+      "resolver": "cloudflare-dns.com/dns-query",
+      "item": "send TXT",
+      "status": 0,
+      "count": 1,
+      "matches": true
+    },
+    {
+      "resolver": "cloudflare-dns.com/dns-query",
+      "item": "mail CNAME",
+      "status": 0,
+      "count": 1,
+      "matches": true
+    },
+    {
+      "resolver": "cloudflare-dns.com/dns-query",
+      "item": "_dmarc TXT",
+      "status": 0,
+      "count": 1,
+      "matches": true
+    }
+  ]
+}

@@ -5,46 +5,74 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { informationRedirects } from '../../src/lib/gridex-partner-transition.ts';
 import { assertPage, staticAssets, canary } from './http-contract.mjs';
 import { verifyBrowser } from './verify-browser.mjs';
 
 // Exercise the actual production build on loopback only. This is an HTTP/asset
 // smoke gate, not a browser interaction, Auth, tenant isolation or device test.
-const socket = createServer();
-socket.listen(0, '127.0.0.1');
-await once(socket, 'listening');
-const port = socket.address().port;
-await new Promise((done) => socket.close(done));
-const child = spawn(process.execPath, [resolve('node_modules/next/dist/bin/next'), 'start', '--hostname', '127.0.0.1', '--port', String(port)], {
-  cwd: process.cwd(), stdio: 'ignore', env: { ...process.env, NODE_ENV: 'production', FLEXEXA_SERVER_ONLY_TEST: canary },
-});
-let spawnFailed = false;
-child.on('error', () => { spawnFailed = true; });
-const base = `http://127.0.0.1:${port}`;
-const request = (path, redirect = 'error') => fetch(new URL(path, base), { redirect, signal: AbortSignal.timeout(5000) });
-try {
-  let response;
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    if (spawnFailed || child.exitCode !== null) throw new Error('WEB_SERVER_EXIT');
-    try { response = await request('/'); if (response.status === 200) break; await response.body?.cancel(); }
-    catch { /* Startup only: failures after readiness are never retried. */ }
-    await delay(200);
+async function startProductionWeb(flags = {}) {
+  const socket = createServer();
+  socket.listen(0, '127.0.0.1');
+  await once(socket, 'listening');
+  const port = socket.address().port;
+  await new Promise((done) => socket.close(done));
+  const child = spawn(process.execPath, [resolve('node_modules/next/dist/bin/next'), 'start', '--hostname', '127.0.0.1', '--port', String(port)], {
+    cwd: process.cwd(), stdio: 'ignore', env: { ...process.env, ...flags, NODE_ENV: 'production', FLEXEXA_SERVER_ONLY_TEST: canary },
+  });
+  let spawnFailed = false;
+  child.on('error', () => { spawnFailed = true; });
+  const base = `http://127.0.0.1:${port}`;
+  const request = (path, redirect = 'error') => fetch(new URL(path, base), { redirect, signal: AbortSignal.timeout(5000) });
+  async function ready() {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if (spawnFailed || child.exitCode !== null) throw new Error('WEB_SERVER_EXIT');
+      try {
+        const response = await request('/');
+        if (response.status === 200) return response;
+        await response.body?.cancel();
+      } catch { /* Startup only: failures after readiness are never retried. */ }
+      await delay(200);
+    }
+    throw new Error('WEB_SERVER_NOT_READY');
   }
-  if (!response || response.status !== 200) throw new Error('WEB_SERVER_NOT_READY');
+  async function stop() {
+    if (spawnFailed || child.exitCode !== null || child.signalCode !== null) return;
+    child.kill('SIGTERM');
+    await Promise.race([once(child, 'exit').catch(() => {}), delay(5000, undefined, { ref: false })]);
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  }
+  return { base, request, ready, stop };
+}
+
+async function sitemapLocations(request) {
+  const sitemap = await request('/sitemap.xml');
+  assert.equal(sitemap.status, 200, 'WEB_SITEMAP_STATUS');
+  assert.match(sitemap.headers.get('content-type') ?? '', /^(?:application|text)\/xml\b/, 'WEB_SITEMAP_TYPE');
+  const body = await sitemap.text();
+  assert.ok(!body.includes(canary), 'WEB_SITEMAP_SERVER_CANARY');
+  return [...body.matchAll(/<loc>([^<]+)<\/loc>/g)].map(([, location]) => location);
+}
+
+const disabledSwitches = Object.fromEntries(informationRedirects.map(({ flag }) => [flag, 'false']));
+const { base, request, ready, stop } = await startProductionWeb(disabledSwitches);
+try {
+  const response = await ready();
   const html = await response.text();
   assertPage(response.status, response.headers.get('content-type'), html);
   const worker = await request('/service-worker.js');
   assert.equal(worker.status, 200, 'WEB_SERVICE_WORKER_STATUS');
   assert.match(worker.headers.get('content-type') ?? '', /^(?:text|application)\/javascript\b/i, 'WEB_SERVICE_WORKER_TYPE');
   assert.match(worker.headers.get('cache-control') ?? '', /\bno-cache\b/, 'WEB_SERVICE_WORKER_REVALIDATION');
-  await worker.body?.cancel();
+  assert.match(await worker.text(), /<title>Du är offline \| Gridex Laddning<\/title>/, 'WEB_OFFLINE_TITLE');
   assert.match(html, /<link rel="manifest" href="\/manifest\.webmanifest"[^>]*>/, 'WEB_MANIFEST_LINK');
   assert.match(html, /<link rel="apple-touch-icon" href="\/icon-192\.png"[^>]*>/, 'WEB_APPLE_ICON_LINK');
   const manifestResponse = await request('/manifest.webmanifest');
   assert.equal(manifestResponse.status, 200, 'WEB_MANIFEST_STATUS');
   assert.match(manifestResponse.headers.get('content-type') ?? '', /^application\/manifest\+json\b/i, 'WEB_MANIFEST_CONTENT_TYPE');
   const manifest = await manifestResponse.json();
-  assert.equal(manifest.name, 'Flexexa', 'WEB_MANIFEST_NAME');
+  assert.equal(manifest.name, 'Gridex Laddning', 'WEB_MANIFEST_NAME');
+  assert.equal(manifest.short_name, 'Gridex Laddning', 'WEB_MANIFEST_SHORT_NAME');
   assert.equal(manifest.lang, 'sv', 'WEB_MANIFEST_LOCALE');
   assert.equal(manifest.id, '/', 'WEB_MANIFEST_ID');
   assert.equal(manifest.start_url, '/', 'WEB_MANIFEST_START_URL');
@@ -75,7 +103,7 @@ try {
     assert.equal(missing.status, 404, 'WEB_NEGATIVE_ROUTE');
     await missing.body?.cancel();
   }
-  for (const path of ['/energi','/ladda','/elbilsabonnemang','/kontakt','/app','/integritet','/cookies','/villkor','/robots.txt','/sitemap.xml']) {
+  for (const path of ['/energi','/ladda','/elbilsabonnemang','/kontakt','/app','/integritet','/cookies','/villkor','/robots.txt']) {
     const route = await request(path); assert.equal(route.status,200,`WEB_ROUTE_${path}`);
     const body = await route.text();
     assert.ok(!body.includes(canary));
@@ -90,7 +118,9 @@ try {
   for (const [query, expected] of contactInterests) {
     const contact = await request('/kontakt' + query);
     assert.equal(contact.status, 200, 'WEB_CONTACT_ROUTE');
-    const choices = (await contact.text()).match(/<select\b[^>]*\bname="interest"[^>]*>([\s\S]*?)<\/select>/)?.[1];
+    const body = await contact.text();
+    assert.match(body, /href="https:\/\/gridex\.se\/kundservice\/laddning">Kontakta Gridex kundservice<\/a>/, 'WEB_CHARGING_SUPPORT_LINK');
+    const choices = body.match(/<select\b[^>]*\bname="interest"[^>]*>([\s\S]*?)<\/select>/)?.[1];
     const selected = choices?.match(/<option\b[^>]*\bselected(?:="[^"]*")?[^>]*>([^<]*)<\/option>/)?.[1];
     assert.equal(selected, expected, `WEB_CONTACT_DEFAULT_INTEREST ${query || 'empty query'}`);
   }
@@ -114,9 +144,32 @@ try {
     }
   }
   if (!process.argv.includes('--http-only')) await verifyBrowser(base);
+  const baselineSitemap = await sitemapLocations(request);
+  const publicPaths = ['', '/energi', '/utvecklare', '/energy-wizard', '/ladda', '/elbilsabonnemang',
+    '/elbilsabonnemang/integritet', '/kontakt', '/integritet', '/cookies', '/villkor'];
+  assert.deepEqual(baselineSitemap, publicPaths.map(path => `https://flexexa.com${path}`), 'WEB_SITEMAP_BASELINE');
+  await stop();
+
+  const sitemapSwitches = [
+    ['FLEXEXA_GRIDEX_FLEET_INFO_REDIRECT', 'https://flexexa.com/energi'],
+    ['FLEXEXA_GRIDEX_ENERGY_GUIDE_REDIRECT', null],
+  ];
+  const sitemapCutover = { baseline: baselineSitemap };
+  for (const [flag, movedUrl] of sitemapSwitches) {
+    const switchedWeb = await startProductionWeb({ ...disabledSwitches, [flag]: 'true' });
+    try {
+      await (await switchedWeb.ready()).body?.cancel();
+      const switchedSitemap = await sitemapLocations(switchedWeb.request);
+      assert.deepEqual(switchedSitemap, baselineSitemap.filter(url => url !== movedUrl), `WEB_SITEMAP_SWITCH ${flag}`);
+      sitemapCutover[flag] = switchedSitemap;
+    } finally {
+      await switchedWeb.stop();
+    }
+  }
+
   const report = { gate: 'web-production-http-v1', status: 'passed', page: true, staticAssets: assets.length,
     negativeRoutes: missingRoutes.length, portalRedirects: portalEntries.length, contactDefaults: contactInterests.length, secretCanaryAbsent: true,
-    pwaManifest: true, scope: 'Public shell, manifest, assets, contact defaults and fixed portal redirects. The portal session, commerce API and device operations are outside this check.' };
+    pwaManifest: true, sitemapCutover, scope: 'Public shell, manifest, assets, contact defaults, fixed portal redirects and sitemap cutover. The portal session, commerce API and device operations are outside this check.' };
   mkdirSync('.flexexa/index', { recursive: true });
   writeFileSync('.flexexa/index/web-http-report.json', `${JSON.stringify(report, null, 2)}\n`);
   console.log(JSON.stringify(report));
@@ -124,9 +177,5 @@ try {
   console.error('WEB_PRODUCTION_HTTP_FAILED', {code:error?.code??'VERIFY_FAILED',detail:String(error?.message??'').split('\n')[0].slice(0,200)});
   process.exitCode = 1;
 } finally {
-  if (child.exitCode === null) {
-    child.kill('SIGTERM');
-    await Promise.race([once(child, 'exit').catch(() => {}), delay(5000)]);
-    if (child.exitCode === null) child.kill('SIGKILL');
-  }
+  await stop();
 }

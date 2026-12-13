@@ -1,10 +1,11 @@
 import type { MetadataRoute } from "next";
+import { siteBrand } from "@/lib/site-brand";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: "/",
-    name: "Flexexa",
-    short_name: "Flexexa",
+    name: siteBrand.name,
+    short_name: siteBrand.name,
     description: "Laddabonnemang och smart energistyrning.",
     lang: "sv",
     start_url: "/",

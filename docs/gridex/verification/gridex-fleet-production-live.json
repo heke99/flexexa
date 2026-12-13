@@ -1,0 +1,30 @@
+{
+  "time": "2026-12-13T18:34:44.351448+00:00",
+  "checks": {
+    "GET": [
+      307,
+      "https://gridex.se/foretag/flottladdning#main-content",
+      "no-store",
+      "no-referrer",
+      false
+    ],
+    "HEAD": [
+      307,
+      "https://gridex.se/foretag/flottladdning#main-content",
+      "no-store",
+      "no-referrer",
+      false
+    ],
+    "/energi?visa=webb": 200,
+    "/": 200,
+    "sitemap": [
+      200,
+      10,
+      false
+    ],
+    "destination": [
+      200,
+      true
+    ]
+  }
+}

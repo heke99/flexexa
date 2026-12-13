@@ -1,5 +1,8 @@
 import { approvedPublication, formatOfferAmount, readPublicOffers } from "./publication.ts";
 import { partnerCode } from "./code.ts";
+import { chargingOfferNames } from "./presentation.ts";
+import { publicChargingOfferUrl } from "../../lib/customer-portal-entry.ts";
+import { campaignGuideRedirectFlag, campaignRedirectFlag, gridexCampaignGuideUrl, gridexCampaignUrl } from "../../lib/gridex-partner-transition.ts";
 
 export const catalogVersion = approvedPublication.version;
 export { partnerCode, partnerCodes, type PartnerCode } from "./code.ts";
@@ -7,17 +10,17 @@ export { partnerCode, partnerCodes, type PartnerCode } from "./code.ts";
 export function partnerLinks(code: unknown) {
   const partner = partnerCode(code);
   if (!partner) return null;
-  const attributed = (path: string, origin: string) => {
-    const url = new URL(path, origin);
-    url.search = new URLSearchParams({ partner }).toString();
+  const attributed = (destination: string) => {
+    const url = new URL(destination);
+    url.searchParams.set("partner", partner);
     return url.href;
   };
   return {
-    landing: new URL(`/partner/${partner}`, "https://flexexa.com").href,
-    energyWizard: attributed("/energy-wizard", "https://flexexa.com"),
-    orders: attributed("/bestallningar", "https://ladda.flexexa.com"),
-    standalone: attributed("/elbilsabonnemang/flexexa/orderoversikt", "https://ladda.flexexa.com"),
-    gridex: attributed("/elbilsabonnemang/flexexa-gridex", "https://ladda.flexexa.com"),
+    landing: process.env[campaignRedirectFlag] === "true" ? gridexCampaignUrl : `https://flexexa.com/partner/${partner}`,
+    energyWizard: process.env[campaignGuideRedirectFlag] === "true" ? gridexCampaignGuideUrl : attributed("https://flexexa.com/energy-wizard"),
+    orders: attributed(publicChargingOfferUrl("existingOrders")),
+    standalone: attributed(publicChargingOfferUrl("standaloneOverview")),
+    gridex: attributed(publicChargingOfferUrl("combined")),
   };
 }
 
@@ -50,10 +53,10 @@ export function partnerCatalog(code: unknown, now = new Date()) {
     landing_url: links.landing,
     energy_wizard_url: links.energyWizard,
     offers: [
-      { ...offer, id: "flexexa", name: "Flexexa", amount_minor: release.standardAmountMinor,
+      { ...offer, id: "flexexa", name: chargingOfferNames.standalone, amount_minor: release.standardAmountMinor,
         price_condition: "Behåll ditt nuvarande elavtal.", url: links.standalone },
-      { ...offer, id: "flexexa-gridex", name: "Flexexa med Gridex", amount_minor: release.gridexAmountMinor,
-        price_condition: `Priset för Flexexa gäller endast under bekräftad rabattgrundande elleverans från Gridex. Ordinarie pris ${formatOfferAmount(release.standardAmountMinor)} kr/månad. Gridex elavtal och avgifter faktureras separat.`,
+      { ...offer, id: "flexexa-gridex", name: chargingOfferNames.withElectricity, amount_minor: release.gridexAmountMinor,
+        price_condition: `Rabatten gäller endast under bekräftad rabattgrundande elleverans från Gridex. Ordinarie pris ${formatOfferAmount(release.standardAmountMinor)} kr/månad. Gridex elavtal och avgifter faktureras separat.`,
         url: links.gridex },
     ],
   };

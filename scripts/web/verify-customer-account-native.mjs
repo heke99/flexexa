@@ -263,7 +263,7 @@ try {
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.match(response.headers.get('x-request-id') ?? '', /^[0-9a-f-]{36}$/);
     assert.equal(response.headers.get('content-disposition'), resource === 'utdrag' && response.ok
-      ? 'attachment; filename="flexexa-kontouppgifter.json"' : null);
+      ? 'attachment; filename="gridex-kontouppgifter.json"' : null);
     return response.json();
   };
   const key = randomUUID();

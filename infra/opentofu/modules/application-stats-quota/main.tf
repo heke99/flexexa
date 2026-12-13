@@ -19,6 +19,9 @@ data "aws_subnet" "private_a" {
 data "aws_subnet" "private_b" {
   id = sort(tolist(var.private_subnet_ids))[1]
 }
+data "aws_iam_openid_connect_provider" "vercel" {
+  arn = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:oidc-provider/${local.issuer}"
+}
 
 locals {
   private_subnets = [data.aws_subnet.private_a, data.aws_subnet.private_b]
@@ -51,6 +54,10 @@ resource "terraform_data" "dev_boundary" {
         ])
       )
       error_message = "F-42 candidate is scoped to the reviewed Flexexa development AWS account, VPC and private subnets."
+    }
+    precondition {
+      condition     = contains(data.aws_iam_openid_connect_provider.vercel.client_id_list, local.aud)
+      error_message = "The existing Vercel OIDC provider must already accept the reviewed audience."
     }
   }
 }
@@ -209,18 +216,13 @@ resource "aws_lambda_alias" "live" {
   function_version = aws_lambda_function.bridge.version
 }
 
-resource "aws_iam_openid_connect_provider" "vercel" {
-  url            = "https://${local.issuer}"
-  client_id_list = [local.aud]
-  depends_on     = [terraform_data.dev_boundary]
-}
-
 resource "aws_iam_role" "invoke" {
-  name = "${local.name}-invoke"
+  name       = "${local.name}-invoke"
+  depends_on = [terraform_data.dev_boundary]
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect = "Allow", Principal = { Federated = aws_iam_openid_connect_provider.vercel.arn }
+      Effect = "Allow", Principal = { Federated = data.aws_iam_openid_connect_provider.vercel.arn }
       Action = "sts:AssumeRoleWithWebIdentity"
       Condition = { StringEquals = {
         "${local.issuer}:aud" = local.aud

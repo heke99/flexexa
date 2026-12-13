@@ -557,7 +557,7 @@ try {
   assert.equal(privacyCalls.length, 2);
   assert.equal(privacyCalls[0], privacyCalls[1], 'A privacy retry needs the same idempotency key');
   await clickButton('Ladda ned kontouppgifter');
-  const readExport = () => readFile(join(scratch, 'flexexa-kontouppgifter.json'), 'utf8').catch(error => {
+  const readExport = () => readFile(join(scratch, 'gridex-kontouppgifter.json'), 'utf8').catch(error => {
     if (error.code === 'ENOENT') return null;
     throw error;
   });

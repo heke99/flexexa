@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { isPrivacyRequestKind, personalProfileExport, privacyReceipt, privacyStatusList, type PrivacyRequestKind } from "@/lib/customer-privacy";
+import { customerAccountExportFilename, isPrivacyRequestKind, personalProfileExport, privacyReceipt, privacyStatusList, type PrivacyRequestKind } from "@/lib/customer-privacy";
 
 export type PrivacyAction = "export" | "status" | PrivacyRequestKind;
 type PrivacyFetch = (action: PrivacyAction, signal: AbortSignal, replaces?: string) =>
@@ -13,7 +13,7 @@ function saveProfile(data: object) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2) + "\n"], { type: "application/json" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = "flexexa-kontouppgifter.json";
+  link.download = customerAccountExportFilename;
   link.hidden = true;
   document.body.append(link);
   try {
