@@ -1,0 +1,14 @@
+{
+  "checkedAt": "2026-12-13T18:34:27.911468+00:00",
+  "phase": "live",
+  "sourceStatus": 200,
+  "sourceTermsVersions": [
+    "privat-2026-12-11-v6"
+  ],
+  "gridexStatus": 200,
+  "termsSha256": "36081b67a859e95a848806ec276a6d15111da32e103278b8b46ca0c02981106d",
+  "offerRedirectStatuses": [
+    307,
+    307
+  ]
+}
