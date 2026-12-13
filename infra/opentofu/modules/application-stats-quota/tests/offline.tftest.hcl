@@ -22,7 +22,9 @@ mock_provider "aws" {
       map_public_ip_on_launch = false
     }
   }
-
+  mock_data "aws_iam_openid_connect_provider" {
+    defaults = { client_id_list = ["https://vercel.com/div3rsa"] }
+  }
 }
 
 variables {
@@ -48,11 +50,6 @@ override_data {
 override_resource {
   target = aws_iam_role.lambda
   values = { arn = "arn:aws:iam::938095765653:role/flexexa-dev-application-stats-quota-runtime" }
-}
-
-override_resource {
-  target = aws_iam_openid_connect_provider.vercel
-  values = { arn = "arn:aws:iam::938095765653:oidc-provider/oidc.vercel.com/div3rsa" }
 }
 
 override_resource {
@@ -114,6 +111,15 @@ run "reject_other_aws_accounts" {
   override_data {
     target = data.aws_caller_identity.current
     values = { account_id = "999999999999" }
+  }
+  expect_failures = [terraform_data.dev_boundary]
+}
+
+run "reject_provider_without_reviewed_audience" {
+  command = plan
+  override_data {
+    target = data.aws_iam_openid_connect_provider.vercel
+    values = { client_id_list = ["https://vercel.com/other-team"] }
   }
   expect_failures = [terraform_data.dev_boundary]
 }
