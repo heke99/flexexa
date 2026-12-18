@@ -163,6 +163,54 @@ test('GoTrue and PostgREST verify F-06 audit isolation with actual signed sessio
         await db.query("UPDATE public.platform_memberships SET status='active' WHERE id=$1", [platform.membership]);
         await visible(upgraded.access_token, [platform]);
       });
+      await policy('optimize-tenant');
+      await t.test('tenant lookup preserves grants, membership limits and platform revocation', async () => {
+        await matrix();
+        const { rows: [grants] } = await db.query(`SELECT
+          has_function_privilege('anon','private.flexexa_audit_readable_tenants()','EXECUTE') AS anonymous,
+          has_function_privilege('authenticated','private.flexexa_audit_readable_tenants()','EXECUTE') AS authorized`);
+        assert.deepEqual(grants, { anonymous: false, authorized: true });
+        const rpc = await fetch(api.origin + '/rpc/flexexa_audit_readable_tenants', {
+          headers: { Authorization: 'Bearer ' + tenantA.access_token }, signal: AbortSignal.timeout(5_000),
+        });
+        assert.equal(rpc.status, 404);
+
+        const secondMembership = randomUUID();
+        await db.query('INSERT INTO public.memberships(id,tenant_id,user_id) VALUES($1,$2,$3)',
+          [secondMembership, b.tenant, a.user]);
+        await db.query(`INSERT INTO public.membership_roles(tenant_id,membership_id,role_id)
+          SELECT tenant_id,$1,role_id FROM public.membership_roles WHERE membership_id=$2`, [secondMembership,b.membership]);
+        const both = await response(tenantA.access_token);
+        assert.equal(both.status, 200);
+        assert.deepEqual((await both.json()).map(row=>row.id).sort(), [a.event,b.event].sort());
+        await db.query('DELETE FROM public.membership_roles WHERE membership_id=$1', [secondMembership]);
+        await db.query('DELETE FROM public.memberships WHERE id=$1', [secondMembership]);
+
+        await db.query(`INSERT INTO public.membership_permission_overrides(tenant_id,membership_id,permission_id,effect)
+          SELECT $1,$2,id,'deny' FROM public.permissions WHERE permission_key='audit.read'`, [a.tenant,a.membership]);
+        await visible(tenantA.access_token, []);
+        await visible(tenantB.access_token, [b]);
+        await db.query('DELETE FROM public.membership_permission_overrides WHERE membership_id=$1', [a.membership]);
+        await db.query("UPDATE public.memberships SET valid_until=now()-interval '1 second' WHERE id=$1", [a.membership]);
+        await visible(tenantA.access_token, []);
+        await db.query('UPDATE public.memberships SET valid_until=NULL WHERE id=$1', [a.membership]);
+        await db.query("UPDATE public.permissions SET requires_mfa=true WHERE permission_key='audit.read'");
+        await visible(tenantA.access_token, []);
+        await visible(tenantB.access_token, []);
+        await visible(upgraded.access_token, [platform]);
+        await db.query("UPDATE public.permissions SET requires_mfa=false WHERE permission_key='audit.read'");
+        await db.query("UPDATE public.platform_memberships SET status='revoked' WHERE id=$1", [platform.membership]);
+        await visible(upgraded.access_token, []);
+        await db.query("UPDATE public.platform_memberships SET status='active' WHERE id=$1", [platform.membership]);
+        await matrix();
+      });
+      await db.query('GRANT EXECUTE ON FUNCTION private.flexexa_audit_readable_tenants() TO service_role');
+      await assert.rejects(() => policy('revert-tenant-optimization'), /Unexpected Flexexa audit tenant lookup/);
+      await matrix();
+      await db.query('REVOKE EXECUTE ON FUNCTION private.flexexa_audit_readable_tenants() FROM service_role');
+      await policy('revert-tenant-optimization');
+      assert.equal((await db.query("SELECT to_regprocedure('private.flexexa_audit_readable_tenants()') AS lookup")).rows[0].lookup, null);
+      await matrix();
       await policy('revert');
       await t.test('restored policies and logout deny a previously accepted AAL2 token', async () => {
         await matrix();
